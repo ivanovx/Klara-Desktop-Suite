@@ -1,0 +1,19 @@
+name: klara_ui
+description: Klara design system - Liquid Glass surfaces, tokens, icon theme lookup and glass menus.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_svg: ^2.0.10
+  klara_core:
+    path: ../klara_core
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

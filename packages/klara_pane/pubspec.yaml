@@ -1,0 +1,20 @@
+name: klara_pane
+description: Klara Pane - the top menu bar with system menu, app menus and status items.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  klara_core:
+    path: ../klara_core
+  klara_ui:
+    path: ../klara_ui
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

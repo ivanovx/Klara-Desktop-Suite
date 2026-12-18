@@ -1,5 +1,5 @@
 name: sora
-description: "A new Flutter project."
+description: "Sora - the Klara desktop shell: wallpaper, windows, Pane and Dock in one Flutter tree."
 publish_to: 'none'
 version: 0.1.0
 
@@ -9,6 +9,14 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  klara_core:
+    path: ../packages/klara_core
+  klara_ui:
+    path: ../packages/klara_ui
+  klara_dock:
+    path: ../packages/klara_dock
+  klara_pane:
+    path: ../packages/klara_pane
 
 dev_dependencies:
   flutter_test:
@@ -17,3 +25,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # Subset of the Papirus icon theme (GPL-3.0, see assets/icons/LICENSE-Papirus)
+    - assets/icons/
