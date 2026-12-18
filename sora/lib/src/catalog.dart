@@ -10,6 +10,7 @@ const List<AppEntry> demoCatalog = [
     persistent: true,
     extraMenus: [StandardMenus.go],
     fileMenu: StandardMenus.finderFile,
+    editMenu: StandardMenus.finderEdit,
     viewMenu: StandardMenus.finderView,
   ),
   AppEntry(id: 'launcher', name: 'Launchpad', iconName: 'appgrid'),
@@ -95,6 +96,7 @@ AppEntry _withExec(AppEntry a, List<String> exec) => AppEntry(
       extraMenus: a.extraMenus,
       persistent: a.persistent,
       fileMenu: a.fileMenu,
+      editMenu: a.editMenu,
       viewMenu: a.viewMenu,
       exec: exec,
     );

@@ -9,8 +9,14 @@ import 'package:klara_wayland/klara_wayland.dart';
 
 import 'src/catalog.dart';
 import 'src/desktop.dart';
+import 'src/dev_driver.dart';
 
-void main() => runApp(const SoraApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await IconLookup.instance.init();
+  registerDevDriver();
+  runApp(const SoraApp());
+}
 
 class SoraApp extends StatefulWidget {
   const SoraApp({super.key});
@@ -31,7 +37,11 @@ class _SoraAppState extends State<SoraApp> {
     }
     return SimulatedShell(catalog: demoCatalog, pinned: demoPinned);
   }
-  late final FinderService _finder = FinderService(shell: _shell, files: LocalFileProvider());
+  late final FinderService _finder = FinderService(
+    shell: _shell,
+    files: LocalFileProvider()..ensurePlaces(),
+    terminal: (Platform.environment['KLARA_TERMINAL'] ?? 'foot').split(' ').where((s) => s.isNotEmpty).toList(),
+  );
   GlassSettingsData _glass = const GlassSettingsData();
 
   @override
@@ -68,6 +78,9 @@ class _SoraAppState extends State<SoraApp> {
     final key = event.logicalKey;
     final down = event is KeyDownEvent;
     final ctrl = kb.isControlPressed && !kb.isAltPressed;
+    // Modal Finder sheets and text fields (rename, search) get keys first.
+    if (_finder.dialog != null) return _finder.handleKey(event);
+    if (FinderService.textInputActive && key != LogicalKeyboardKey.f3) return false;
 
     if (ctrl && kb.isShiftPressed) {
       // Developer toggles until System Settings exists.

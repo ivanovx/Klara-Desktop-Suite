@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:klara_core/klara_core.dart';
@@ -5,6 +6,8 @@ import 'package:klara_finder/klara_finder.dart';
 
 FileEntry f(String path, {bool dir = false, int size = 0}) =>
     FileEntry(path: path, name: path.substring(path.lastIndexOf('/') + 1), isDir: dir, size: size);
+
+final noApps = DesktopApps(environment: const {'HOME': '/nonexistent', 'XDG_DATA_DIRS': '/nonexistent', 'XDG_CONFIG_HOME': '/nonexistent'});
 
 void main() {
   final tree = {
@@ -105,7 +108,12 @@ void main() {
         catalog: const [AppEntry(id: finderAppId, name: 'Finder', iconName: 'x', persistent: true)],
         pinned: const [finderAppId],
       );
-      finder = FinderService(shell: shell, files: MemoryFileProvider(tree));
+      finder = FinderService(
+        shell: shell,
+        files: MemoryFileProvider(tree),
+        ops: FileOps(trashDir: '${Directory.systemTemp.path}/klara_test_trash_$pid'),
+        apps: noApps,
+      );
     });
     tearDown(() {
       finder.dispose();
@@ -132,7 +140,7 @@ void main() {
       await settle();
       expect(finder.desktop.entries.map((e) => e.name), ['Folder', 'note.txt']);
       final note = finder.desktop.entries.last;
-      finder.openEntry(note, siblings: finder.desktop.entries);
+      await finder.openEntry(note, siblings: finder.desktop.entries);
       expect(finder.quickLook!.current, note);
       finder.stepQuickLook(1);
       expect(finder.quickLook!.current.name, 'Folder');

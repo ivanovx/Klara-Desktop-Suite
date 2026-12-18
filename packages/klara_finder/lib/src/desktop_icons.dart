@@ -8,6 +8,7 @@ import 'package:klara_ui/klara_ui.dart';
 
 import 'finder_service.dart';
 import 'finder_view.dart';
+import 'interactions.dart';
 
 /// Grid geometry of the desktop: icons fill columns from the top-right
 /// corner downwards, then leftwards (like macOS).
@@ -77,30 +78,40 @@ class DesktopIcons extends StatefulWidget {
 
 class _DesktopIconsState extends State<DesktopIcons> {
   final ClickTracker _clicks = ClickTracker();
+  final GlobalKey _area = GlobalKey();
   bool _itemHit = false;
 
-  // Icon drag.
-  Offset? _dragDelta;
-  bool _dragging = false;
+  /// Icon grabbed by the current drag (its position anchors the group).
+  String? _dragged;
 
-  // Marquee.
+  // Marquee (raw pointer events: never competes with icon drags).
   Offset? _marqueeStart;
   Rect? _marquee;
   Set<String> _marqueeBase = const {};
 
   DesktopModel get desktop => widget.service.desktop;
+  FinderService get service => widget.service;
 
   bool get _cmd => HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
 
   void _iconDown(FileEntry e, PointerDownEvent ev) {
     _itemHit = true;
-    widget.service.activateDesktop();
+    service.activateDesktop();
+    if (desktop.renaming != null && desktop.renaming != e.path) desktop.endRename();
     if (ev.buttons == kSecondaryButton) {
       if (!desktop.selection.contains(e)) desktop.select([e]);
+      showFinderContextMenu(
+        context: context,
+        service: service,
+        global: ev.position,
+        sel: desktop.selectedEntries,
+        dir: desktop.path,
+      );
       return;
     }
+    if (ev.buttons != kPrimaryButton) return;
     if (_clicks.isDouble(e.path, ev)) {
-      widget.service.openEntry(e, siblings: desktop.entries);
+      service.openEntry(e, siblings: desktop.entries);
       return;
     }
     // Clicking an already selected icon keeps the group (for dragging).
@@ -113,31 +124,68 @@ class _DesktopIconsState extends State<DesktopIcons> {
       _itemHit = false;
       return;
     }
-    widget.service.activateDesktop();
+    service.activateDesktop();
+    desktop.endRename();
     if (!_cmd) desktop.clearSelection();
-    if (ev.buttons == kSecondaryButton) _contextMenu(ev.position);
+    if (ev.buttons == kSecondaryButton) {
+      showFinderContextMenu(context: context, service: service, global: ev.position, sel: const [], dir: desktop.path, onDesktop: true);
+      return;
+    }
+    if (ev.buttons == kPrimaryButton) {
+      _marqueeStart = ev.localPosition;
+      _marqueeBase = _cmd ? {...desktop.selection.paths} : const {};
+    }
   }
 
-  Future<void> _contextMenu(Offset global) async {
-    final handle = showGlassMenu(
-      context: context,
-      anchor: global,
-      items: const [
-        MenuAction('new_folder', 'New Folder', enabled: false),
-        MenuDivider(),
-        MenuAction('show_desktop', 'Show Desktop in Finder'),
-        MenuAction('clean_up', 'Clean Up'),
-        MenuDivider(),
-        MenuAction('wallpaper', 'Change Wallpaper…', enabled: false),
-      ],
-    );
-    final a = await handle.result;
-    switch (a?.id) {
-      case 'show_desktop':
-        widget.service.openPlace(Place.desktop);
-      case 'clean_up':
-        desktop.cleanUp();
+  void _backgroundMove(PointerMoveEvent ev, Map<String, Offset> pos, DesktopGrid grid) {
+    final start = _marqueeStart;
+    if (start == null || (ev.localPosition - start).distance < 3 && _marquee == null) return;
+    final r = Rect.fromPoints(start, ev.localPosition);
+    final hits = [
+      for (final e in desktop.entries)
+        if ((pos[e.path]! & grid.cell).deflate(10).overlaps(r)) e,
+    ];
+    desktop.selection.paths
+      ..clear()
+      ..addAll(_marqueeBase);
+    desktop.select(hits, add: true);
+    setState(() => _marquee = r);
+  }
+
+  void _backgroundUp(PointerEvent _) {
+    if (_marqueeStart == null && _marquee == null) return;
+    setState(() {
+      _marqueeStart = null;
+      _marquee = null;
+    });
+  }
+
+  Offset _toLocal(Offset global) {
+    final box = _area.currentContext?.findRenderObject() as RenderBox?;
+    return box == null ? global : box.globalToLocal(global);
+  }
+
+  /// A drop on the empty desktop: our own icons move on the grid; files
+  /// from elsewhere move into the Desktop folder at the drop point.
+  bool _dropOnDesktop(DragTargetDetails<FileDrag> d, DesktopGrid grid, Map<String, Offset> pos) {
+    final local = _toLocal(d.offset);
+    if (d.data.source == desktop.path && !optionHeld) {
+      final anchor = _dragged != null ? pos[_dragged!] : null;
+      if (anchor == null) return true;
+      final delta = local - anchor;
+      desktop.placeAll({
+        for (final p in d.data.paths)
+          if (pos[p] != null) p: grid.snap(pos[p]! + delta),
+      });
+      return true;
     }
+    // Pre-place where the new items will appear.
+    var at = local - const Offset(50, 40);
+    for (final p in d.data.paths) {
+      desktop.positions['${desktop.path}/${service.files.nameOf(p)}'] = grid.snap(at);
+      at += Offset(0, grid.cell.height);
+    }
+    return false; // let the target move / copy the files
   }
 
   @override
@@ -146,40 +194,24 @@ class _DesktopIconsState extends State<DesktopIcons> {
       final area = widget.padding.deflateRect(Offset.zero & c.biggest).deflate(8);
       final grid = DesktopGrid(area);
       return ListenableBuilder(
-        listenable: Listenable.merge([desktop, widget.service]),
+        listenable: Listenable.merge([desktop, service]),
         builder: (context, _) {
           final pos = grid.layout(desktop.entries, desktop.positions);
-          final focused = widget.service.desktopActive;
-          return Listener(
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: _backgroundDown,
-            child: GestureDetector(
+          final focused = service.desktopActive;
+          return FolderDropTarget(
+            service: service,
+            dir: desktop.path,
+            onDropHere: (d) => _dropOnDesktop(d, grid, pos),
+            builder: (context, hover) => Listener(
+              key: _area,
               behavior: HitTestBehavior.opaque,
-              onPanStart: (d) {
-                if (_dragging) return;
-                _marqueeStart = d.localPosition;
-                _marqueeBase = _cmd ? {...desktop.selection.paths} : const {};
-              },
-              onPanUpdate: (d) {
-                final start = _marqueeStart;
-                if (start == null) return;
-                final r = Rect.fromPoints(start, d.localPosition);
-                final hits = [
-                  for (final e in desktop.entries)
-                    if ((pos[e.path]! & grid.cell).deflate(10).overlaps(r)) e,
-                ];
-                desktop.selection.paths
-                  ..clear()
-                  ..addAll(_marqueeBase);
-                desktop.select(hits, add: true);
-                setState(() => _marquee = r);
-              },
-              onPanEnd: (_) => setState(() {
-                _marqueeStart = null;
-                _marquee = null;
-              }),
+              onPointerDown: _backgroundDown,
+              onPointerMove: (ev) => _backgroundMove(ev, pos, grid),
+              onPointerUp: _backgroundUp,
+              onPointerCancel: _backgroundUp,
               child: Stack(
                 children: [
+                  const Positioned.fill(child: SizedBox.expand()),
                   for (final e in desktop.entries) _icon(e, grid, pos[e.path]!, focused),
                   if (_marquee != null)
                     Positioned.fromRect(
@@ -205,47 +237,58 @@ class _DesktopIconsState extends State<DesktopIcons> {
 
   Widget _icon(FileEntry e, DesktopGrid grid, Offset at, bool focused) {
     final selected = desktop.selection.contains(e);
-    final offset = selected && _dragDelta != null ? _dragDelta! : Offset.zero;
+    final renaming = desktop.renaming == e.path;
+    Widget tile(bool hover) => IconTile(
+          entry: e,
+          selected: selected || hover,
+          focused: focused || hover,
+          iconSize: 60,
+          onWallpaper: true,
+          nameEditor: renaming
+              ? RenameField(
+                  entry: e,
+                  onCommit: (n) async {
+                    final ok = await service.rename(e, n);
+                    if (ok) desktop.endRename();
+                    return ok;
+                  },
+                  onCancel: desktop.endRename,
+                )
+              : null,
+        );
+    Widget child = Listener(onPointerDown: (ev) => _iconDown(e, ev), child: tile(false));
+    if (!renaming) {
+      child = FileDraggable(
+        entry: e,
+        selection: () => desktop.selectedEntries,
+        source: desktop.path,
+        onDragStarted: () => _dragged = e.path,
+        onDragEnd: (_) => _dragged = null,
+        feedback: SizedBox(
+          width: grid.cell.width,
+          height: grid.cell.height,
+          child: Opacity(opacity: 0.8, child: IconTile(entry: e, selected: true, focused: true, iconSize: 60, onWallpaper: true)),
+        ),
+        child: child,
+      );
+    }
+    if (e.isDir) {
+      final inner = child;
+      child = FolderDropTarget(
+        service: service,
+        dir: e.path,
+        builder: (context, hover) => hover ? Listener(onPointerDown: (ev) => _iconDown(e, ev), child: tile(true)) : inner,
+      );
+    }
     return AnimatedPositioned(
       key: ValueKey(e.path),
-      // Follow the pointer 1:1 while dragging; glide into the grid otherwise.
-      duration: _dragging ? Duration.zero : KlaraTokens.medium,
+      duration: KlaraTokens.medium,
       curve: Curves.easeOutCubic,
-      left: at.dx + offset.dx,
-      top: at.dy + offset.dy,
+      left: at.dx,
+      top: at.dy,
       width: grid.cell.width,
       height: grid.cell.height,
-      child: Listener(
-        onPointerDown: (ev) => _iconDown(e, ev),
-        child: GestureDetector(
-          onPanStart: (_) => setState(() {
-            _dragging = true;
-            _dragDelta = Offset.zero;
-          }),
-          onPanUpdate: (d) => setState(() => _dragDelta = (_dragDelta ?? Offset.zero) + d.delta),
-          onPanEnd: (_) => _drop(grid),
-          onPanCancel: () => setState(() {
-            _dragging = false;
-            _dragDelta = null;
-          }),
-          child: Opacity(
-            opacity: selected && _dragging ? 0.8 : 1,
-            child: IconTile(entry: e, selected: selected, focused: focused, iconSize: 60, onWallpaper: true),
-          ),
-        ),
-      ),
+      child: child,
     );
-  }
-
-  void _drop(DesktopGrid grid) {
-    final delta = _dragDelta ?? Offset.zero;
-    final pos = grid.layout(desktop.entries, desktop.positions);
-    setState(() {
-      _dragDelta = null;
-      _dragging = false;
-    });
-    desktop.placeAll({
-      for (final e in desktop.selectedEntries) e.path: grid.snap(pos[e.path]! + delta),
-    });
   }
 }

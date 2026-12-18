@@ -16,6 +16,7 @@ class AppEntry {
     this.extraMenus = const [],
     this.persistent = false,
     this.fileMenu = StandardMenus.file,
+    this.editMenu = StandardMenus.edit,
     this.viewMenu = StandardMenus.view,
     this.exec,
   });
@@ -35,6 +36,7 @@ class AppEntry {
 
   /// Replacements for the standard File / View menus.
   final MenuBarMenu fileMenu;
+  final MenuBarMenu editMenu;
   final MenuBarMenu viewMenu;
 
   /// Command line that starts the app as a Wayland client under Klara
@@ -42,5 +44,5 @@ class AppEntry {
   final List<String>? exec;
 
   List<MenuBarMenu> get menus =>
-      StandardMenus.standard(name, canQuit: !persistent, middle: extraMenus, fileMenu: fileMenu, viewMenu: viewMenu);
+      StandardMenus.standard(name, canQuit: !persistent, middle: extraMenus, fileMenu: fileMenu, editMenu: editMenu, viewMenu: viewMenu);
 }

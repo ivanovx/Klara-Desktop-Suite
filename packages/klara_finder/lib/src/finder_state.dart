@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:klara_core/klara_core.dart';
@@ -95,6 +96,7 @@ class FinderWindowState extends ChangeNotifier {
   FinderWindowState(this.files, String path, {this.mode = FinderViewMode.icons}) : _path = path {
     _columns = [path];
     _load(path);
+    _updateFree();
   }
 
   final FileProvider files;
@@ -110,6 +112,24 @@ class FinderWindowState extends ChangeNotifier {
   /// Items per row in the Icons view (set by the view, used by ↑/↓).
   int gridColumns = 1;
 
+  /// Show dot-files (⇧⌘.).
+  bool showHidden = false;
+
+  /// Item whose name is being edited in place.
+  String? renaming;
+
+  /// Search field text; non-empty shows results instead of the folder.
+  String searchQuery = '';
+  List<FileEntry> _results = const [];
+  bool searching = false;
+  StreamSubscription<FileEntry>? _search;
+
+  /// Paths to select once they appear (after New Folder, paste…).
+  Set<String> _pendingSelect = const {};
+
+  /// Free space on the folder's disk, for the status bar.
+  int? freeBytes;
+
   final Map<String, List<FileEntry>> _cache = {};
   final Set<String> _loading = {};
   List<String> _columns = [];
@@ -123,8 +143,11 @@ class FinderWindowState extends ChangeNotifier {
   bool get canGoUp => files.parentOf(_path) != _path;
   bool get loading => _loading.contains(_path);
 
-  /// Sorted contents of the current folder.
-  List<FileEntry> get entries => listOf(_path);
+  /// Sorted contents of the current folder (or the search results).
+  List<FileEntry> get entries =>
+      searchQuery.isNotEmpty ? sortEntries(_results, sort, ascending: ascending) : listOf(_path);
+
+  bool get isSearching => searchQuery.isNotEmpty;
 
   List<FileEntry> listOf(String path) => sortEntries(_cache[path] ?? const [], sort, ascending: ascending);
   bool isLoading(String path) => _loading.contains(path);
@@ -133,7 +156,7 @@ class FinderWindowState extends ChangeNotifier {
   List<String> get columns => List.unmodifiable(_columns);
 
   List<FileEntry> get selectedEntries {
-    final all = <FileEntry>[];
+    final all = <FileEntry>[if (isSearching) ..._results];
     for (final p in {_path, ..._columns}) {
       all.addAll(_cache[p] ?? const []);
     }
@@ -153,7 +176,99 @@ class FinderWindowState extends ChangeNotifier {
     _path = path;
     _columns = [path];
     selection.clear();
+    renaming = null;
+    _cancelSearch();
     _load(path);
+    _updateFree();
+    _notify();
+  }
+
+  // ── rename / hidden / search ─────────────────────────────────────────────
+
+  void startRename(FileEntry e) {
+    selection.only(e);
+    renaming = e.path;
+    _notify();
+  }
+
+  void endRename() {
+    if (renaming == null) return;
+    renaming = null;
+    _notify();
+  }
+
+  void toggleHidden() {
+    showHidden = !showHidden;
+    _cache.clear();
+    for (final c in _columns) {
+      _load(c);
+    }
+    _notify();
+  }
+
+  /// Select [paths] now if loaded, else as soon as they show up.
+  void selectPaths(Iterable<String> paths, {bool rename = false}) {
+    final set = paths.toSet();
+    final present = {for (final p in _cache.values) ...p.map((e) => e.path)};
+    if (set.every(present.contains)) {
+      _applySelect(set, rename: rename);
+    } else {
+      _pendingSelect = set;
+      _renamePending = rename;
+    }
+    _notify();
+  }
+
+  bool _renamePending = false;
+
+  void _applySelect(Set<String> set, {bool rename = false}) {
+    selection.paths
+      ..clear()
+      ..addAll(set);
+    selection.anchor = set.isEmpty ? null : set.last;
+    if (rename && set.length == 1) renaming = set.single;
+  }
+
+  void search(String query) {
+    final q = query.trim();
+    if (q == searchQuery) return;
+    _search?.cancel();
+    searchQuery = q;
+    selection.clear();
+    renaming = null;
+    if (q.isEmpty) {
+      _cancelSearch();
+      _notify();
+      return;
+    }
+    _results = [];
+    searching = true;
+    _search = files.search(_path, q, hidden: showHidden).listen(
+      (e) {
+        _results = [..._results, e];
+        _notify();
+      },
+      onDone: () {
+        searching = false;
+        _notify();
+      },
+    );
+    _notify();
+  }
+
+  void _cancelSearch() {
+    _search?.cancel();
+    _search = null;
+    searchQuery = '';
+    _results = const [];
+    searching = false;
+  }
+
+  Future<void> _updateFree() async {
+    final at = _path;
+    final free = await diskFree(at);
+    if (_disposed || at != _path) return;
+    freeBytes = free;
     _notify();
   }
 
@@ -304,19 +419,30 @@ class FinderWindowState extends ChangeNotifier {
     }
   }
 
-  Future<void> reload() => _load(_path, force: true);
+  Future<void> reload() async {
+    for (final c in {_path, ..._columns}) {
+      await _load(c, force: true);
+    }
+    _updateFree();
+  }
 
   Future<void> _load(String path, {bool force = false}) async {
     if (path == _path) _rewatch();
     if (!force && _cache.containsKey(path)) return;
     _loading.add(path);
-    final list = await files.list(path);
+    final list = await files.list(path, hidden: showHidden);
     if (_disposed) return;
     _cache[path] = list;
     _loading.remove(path);
     // Drop selections that no longer exist.
     final all = {for (final p in _cache.values) ...p.map((e) => e.path)};
-    selection.paths.removeWhere((p) => !all.contains(p));
+    selection.paths.removeWhere((p) => !all.contains(p) && !_results.any((e) => e.path == p));
+    if (renaming != null && !all.contains(renaming)) renaming = null;
+    if (_pendingSelect.isNotEmpty && _pendingSelect.every(all.contains)) {
+      _applySelect(_pendingSelect, rename: _renamePending);
+      _pendingSelect = const {};
+      _renamePending = false;
+    }
     if (mode == FinderViewMode.gallery && path == _path && selection.paths.isEmpty && list.isNotEmpty) {
       selection.only(entries.first);
     }
@@ -344,8 +470,22 @@ class FinderWindowState extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _search?.cancel();
     _watch?.cancel();
     _debounce?.cancel();
     super.dispose();
+  }
+}
+
+/// Free bytes on the disk holding [path] (`df`), or null if unknown.
+Future<int?> diskFree(String path) async {
+  try {
+    if (!Directory(path).existsSync()) return null;
+    final r = await Process.run('df', ['-B1', '--output=avail', path]);
+    if (r.exitCode != 0) return null;
+    final lines = '${r.stdout}'.trim().split('\n');
+    return int.tryParse(lines.last.trim());
+  } catch (_) {
+    return null;
   }
 }

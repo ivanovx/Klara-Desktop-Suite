@@ -74,11 +74,15 @@ class _DesktopState extends State<Desktop> {
         Dock.reservedHeight(const DockMetrics()) + 40,
       );
 
-  void _openFolder(DockFolder f) => widget.finder.openPlace(switch (f.id) {
+  Place _folderPlace(DockFolder f) => switch (f.id) {
         'downloads' => Place.downloads,
         'documents' => Place.documents,
         _ => Place.home,
-      });
+      };
+
+  String _folderPath(DockFolder f) => widget.finder.files.pathOf(_folderPlace(f));
+
+  void _openFolder(DockFolder f) => widget.finder.openPlace(_folderPlace(f));
 
   @override
   Widget build(BuildContext context) {
@@ -115,6 +119,7 @@ class _DesktopState extends State<Desktop> {
                   ),
                 ),
                 Positioned.fill(child: QuickLookOverlay(service: finder)),
+                Positioned.fill(child: FinderPanels(service: finder)),
                 Positioned(
                   top: KlaraTokens.paneHeight + 18,
                   left: 0,
@@ -189,11 +194,18 @@ class _DesktopState extends State<Desktop> {
                       onExit: (_) {
                         if (_revealDock) setState(() => _revealDock = false);
                       },
-                      child: Dock(
-                        controller: shell,
-                        onOpenFolder: _openFolder,
-                        onOpenTrash: () => finder.openPlace(Place.trash),
-                        onShowAppInFinder: (_) => finder.openPlace(Place.applications),
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: finder.trashFull,
+                        builder: (context, trashFull, _) => Dock(
+                          controller: shell,
+                          onOpenFolder: _openFolder,
+                          onOpenTrash: () => finder.openPlace(Place.trash),
+                          onShowAppInFinder: (_) => finder.openPlace(Place.applications),
+                          trashFull: trashFull,
+                          onDropToTrash: (paths) => finder.drop(paths, finder.pathOf(Place.trash)),
+                          onDropToFolder: (f, paths) => finder.drop(paths, _folderPath(f)),
+                          onEmptyTrash: finder.emptyTrash,
+                        ),
                       ),
                     ),
                   ),

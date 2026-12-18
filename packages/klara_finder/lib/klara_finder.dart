@@ -12,4 +12,6 @@ export 'src/file_icon.dart';
 export 'src/finder_service.dart';
 export 'src/finder_state.dart';
 export 'src/finder_view.dart';
+export 'src/finder_panels.dart';
+export 'src/interactions.dart';
 export 'src/quick_look.dart';

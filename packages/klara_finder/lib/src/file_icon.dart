@@ -54,7 +54,7 @@ class FileIcon extends StatelessWidget {
 }
 
 /// Small toolbar glyphs drawn as vectors (crisp on any DPI and font).
-enum Glyph { back, forward, icons, list, columns, gallery, chevron, close }
+enum Glyph { back, forward, icons, list, columns, gallery, chevron, close, search, more, eject }
 
 class GlyphIcon extends StatelessWidget {
   const GlyphIcon(this.glyph, {super.key, this.size = 16, this.color = const Color(0xB3000000)});
@@ -121,6 +121,24 @@ class _GlyphPainter extends CustomPainter {
       case Glyph.close:
         canvas.drawLine(Offset(0.28 * s, 0.28 * s), Offset(0.72 * s, 0.72 * s), stroke);
         canvas.drawLine(Offset(0.72 * s, 0.28 * s), Offset(0.28 * s, 0.72 * s), stroke);
+      case Glyph.search:
+        canvas.drawCircle(Offset(0.42 * s, 0.42 * s), 0.27 * s, stroke);
+        canvas.drawLine(Offset(0.62 * s, 0.62 * s), Offset(0.86 * s, 0.86 * s), stroke);
+      case Glyph.more:
+        canvas.drawCircle(Offset(0.5 * s, 0.5 * s), 0.42 * s, stroke);
+        for (final x in [0.3, 0.5, 0.7]) {
+          canvas.drawCircle(Offset(x * s, 0.5 * s), s / 18, fill);
+        }
+      case Glyph.eject:
+        canvas.drawPath(
+          Path()
+            ..moveTo(0.5 * s, 0.18 * s)
+            ..lineTo(0.84 * s, 0.58 * s)
+            ..lineTo(0.16 * s, 0.58 * s)
+            ..close(),
+          fill,
+        );
+        canvas.drawRRect(rr(0.16, 0.7, 0.68, 0.12, 1), fill);
     }
   }
 

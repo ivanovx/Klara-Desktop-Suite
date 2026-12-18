@@ -58,7 +58,21 @@ class Dock extends StatefulWidget {
     this.onOpenFolder,
     this.onOpenTrash,
     this.onShowAppInFinder,
+    this.trashFull = false,
+    this.onDropToTrash,
+    this.onDropToFolder,
+    this.onEmptyTrash,
   });
+
+  /// Trash holds items (full-trash icon, Empty Trash enabled).
+  final bool trashFull;
+
+  /// Files dragged from Finder or the desktop onto Trash.
+  final ValueChanged<List<String>>? onDropToTrash;
+
+  /// Files dragged onto a Dock folder (e.g. Downloads).
+  final void Function(DockFolder folder, List<String> paths)? onDropToFolder;
+  final VoidCallback? onEmptyTrash;
 
   final ShellController controller;
   final DockMetrics metrics;
@@ -248,7 +262,11 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
       case DockSlotKind.folder:
         return const [MenuAction('open', 'Open'), MenuAction('show_in_finder', 'Show in Finder')];
       case DockSlotKind.trash:
-        return const [MenuAction('open', 'Open'), MenuDivider(), MenuAction('empty_trash', 'Empty Trash', enabled: false)];
+        return [
+          const MenuAction('open', 'Open'),
+          const MenuDivider(),
+          MenuAction('empty_trash', 'Empty Trash', enabled: widget.trashFull && widget.onEmptyTrash != null),
+        ];
       case DockSlotKind.separator:
         return const [];
     }
@@ -292,6 +310,8 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
         c.closeWindow(item.window!.id);
       case (DockSlotKind.app, 'show_in_finder') when widget.onShowAppInFinder != null:
         widget.onShowAppInFinder!(item.app!);
+      case (DockSlotKind.trash, 'empty_trash'):
+        widget.onEmptyTrash?.call();
       case (DockSlotKind.folder, 'show_in_finder'):
         _onTap(item);
       case (_, 'show_in_finder'):
@@ -327,6 +347,12 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
       } : null,
       onDragUpdate: draggable ? (g) => _dragUpdate(g, items, layout) : null,
       onDragEnd: draggable ? _dragEnd : null,
+      trashFull: widget.trashFull,
+      onDropFiles: switch (item.kind) {
+        DockSlotKind.trash => widget.onDropToTrash,
+        DockSlotKind.folder when widget.onDropToFolder != null => (paths) => widget.onDropToFolder!(item.folder!, paths),
+        _ => null,
+      },
     );
   }
 
@@ -532,8 +558,14 @@ class _DockTile extends StatelessWidget {
     this.onDragStart,
     this.onDragUpdate,
     this.onDragEnd,
+    this.trashFull = false,
+    this.onDropFiles,
   });
 
+  final bool trashFull;
+
+  /// Accepts files dropped on this tile (Trash, folders).
+  final ValueChanged<List<String>>? onDropFiles;
   final _Item item;
   final double size;
   final double bounceHeight;
@@ -551,10 +583,25 @@ class _DockTile extends StatelessWidget {
     final Widget icon = hidden ? const SizedBox.shrink() : switch (item.kind) {
       DockSlotKind.app => AppIcon(iconName: item.app!.iconName, size: size),
       DockSlotKind.folder => AppIcon(iconName: item.folder!.iconName, size: size),
-      DockSlotKind.trash => AppIcon(iconName: 'user-trash', size: size),
+      DockSlotKind.trash => AppIcon(iconName: trashFull ? 'user-trash-full' : 'user-trash', size: size),
       DockSlotKind.minimized => _MinimizedThumb(window: item.window!, app: item.app, size: size),
       DockSlotKind.separator => const SizedBox.shrink(),
     };
+    final tile = _gestures(context, icon);
+    final drop = onDropFiles;
+    if (drop == null) return tile;
+    return DragTarget<FileDrag>(
+      onWillAcceptWithDetails: (d) => d.data.paths.isNotEmpty,
+      onAcceptWithDetails: (d) => drop(d.data.paths),
+      builder: (context, candidates, _) => AnimatedScale(
+        scale: candidates.isEmpty ? 1 : 1.15,
+        duration: const Duration(milliseconds: 150),
+        child: tile,
+      ),
+    );
+  }
+
+  Widget _gestures(BuildContext context, Widget icon) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,

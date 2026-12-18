@@ -96,12 +96,37 @@ abstract final class StandardMenus {
   /// File and View menus of the file manager.
   static const finderFile = MenuBarMenu('File', [
     MenuAction('new_window', 'New Finder Window', shortcut: '⌘N'),
+    MenuAction('new_folder', 'New Folder', shortcut: '⇧⌘N'),
+    MenuAction('new_document', 'New Document'),
     MenuAction('open', 'Open', shortcut: '⌘O'),
-    MenuDivider(),
-    MenuAction('quick_look', 'Quick Look', shortcut: '⌘Y'),
-    MenuAction('get_info', 'Get Info', shortcut: '⌘I', enabled: false),
-    MenuDivider(),
+    MenuAction('open_terminal', 'Open in Terminal'),
     MenuAction('close_window', 'Close Window', shortcut: '⌘W'),
+    MenuDivider(),
+    MenuAction('get_info', 'Get Info', shortcut: '⌘I'),
+    MenuAction('rename', 'Rename', shortcut: '↩'),
+    MenuDivider(),
+    MenuAction('compress', 'Compress'),
+    MenuAction('duplicate', 'Duplicate', shortcut: '⌘D'),
+    MenuAction('make_alias', 'Make Alias'),
+    MenuAction('quick_look', 'Quick Look', shortcut: '⌘Y'),
+    MenuDivider(),
+    MenuAction('move_to_trash', 'Move to Trash', shortcut: '⌘⌫'),
+    MenuAction('put_back', 'Put Back'),
+    MenuAction('empty_trash', 'Empty Trash…', shortcut: '⇧⌘⌫'),
+    MenuDivider(),
+    MenuAction('find', 'Find', shortcut: '⌘F'),
+  ]);
+
+  static const finderEdit = MenuBarMenu('Edit', [
+    MenuAction('undo', 'Undo', shortcut: '⌘Z'),
+    MenuAction('redo', 'Redo', shortcut: '⇧⌘Z'),
+    MenuDivider(),
+    MenuAction('cut', 'Cut', shortcut: '⌘X'),
+    MenuAction('copy', 'Copy', shortcut: '⌘C'),
+    MenuAction('paste', 'Paste Item', shortcut: '⌘V'),
+    MenuAction('move_here', 'Move Item Here', shortcut: '⌥⌘V'),
+    MenuAction('copy_path', 'Copy as Pathname', shortcut: '⌥⌘C'),
+    MenuAction('select_all', 'Select All', shortcut: '⌘A'),
   ]);
 
   static const finderView = MenuBarMenu('View', [
@@ -110,6 +135,13 @@ abstract final class StandardMenus {
     MenuAction('view_columns', 'as Columns', shortcut: '⌘3'),
     MenuAction('view_gallery', 'as Gallery', shortcut: '⌘4'),
     MenuDivider(),
+    MenuAction('sort_name', 'Sort by Name'),
+    MenuAction('sort_kind', 'Sort by Kind'),
+    MenuAction('sort_modified', 'Sort by Date Modified'),
+    MenuAction('sort_size', 'Sort by Size'),
+    MenuAction('clean_up', 'Clean Up'),
+    MenuDivider(),
+    MenuAction('show_hidden', 'Show Hidden Files', shortcut: '⇧⌘.'),
     MenuAction('toggle_sidebar', 'Hide Sidebar', shortcut: '⌃⌘S'),
     MenuDivider(),
     MenuAction('enter_fullscreen', 'Enter Full Screen', shortcut: '⌃⌘F'),
@@ -118,13 +150,16 @@ abstract final class StandardMenus {
   static const go = MenuBarMenu('Go', [
     MenuAction('go_back', 'Back', shortcut: '⌘['),
     MenuAction('go_forward', 'Forward', shortcut: '⌘]'),
+    MenuAction('go_enclosing', 'Enclosing Folder', shortcut: '⌘↑'),
     MenuDivider(),
     MenuAction('go_recents', 'Recents', shortcut: '⇧⌘F'),
     MenuAction('go_documents', 'Documents', shortcut: '⇧⌘O'),
     MenuAction('go_desktop', 'Desktop', shortcut: '⇧⌘D'),
-    MenuAction('go_downloads', 'Downloads', shortcut: '⌥⌘L'),
+    MenuAction('go_downloads', 'Downloads', shortcut: '⇧⌘L'),
     MenuAction('go_home', 'Home', shortcut: '⇧⌘H'),
+    MenuAction('go_computer', 'Computer', shortcut: '⇧⌘C'),
     MenuAction('go_applications', 'Applications', shortcut: '⇧⌘A'),
+    MenuAction('go_trash', 'Trash'),
   ]);
 
   static const window = MenuBarMenu('Window', [
@@ -144,7 +179,8 @@ abstract final class StandardMenus {
     bool canQuit = true,
     List<MenuBarMenu> middle = const [],
     MenuBarMenu fileMenu = file,
+    MenuBarMenu editMenu = edit,
     MenuBarMenu viewMenu = view,
   }) =>
-      [appMenu(appName, canQuit: canQuit), fileMenu, edit, viewMenu, ...middle, window, help];
+      [appMenu(appName, canQuit: canQuit), fileMenu, editMenu, viewMenu, ...middle, window, help];
 }

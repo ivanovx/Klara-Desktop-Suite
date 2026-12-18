@@ -6,6 +6,8 @@
 library;
 
 export 'src/app_entry.dart';
+export 'src/desktop_apps.dart';
+export 'src/file_ops.dart';
 export 'src/files.dart';
 export 'src/menu.dart';
 export 'src/shell_controller.dart';

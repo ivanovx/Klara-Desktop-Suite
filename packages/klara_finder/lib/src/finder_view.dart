@@ -9,6 +9,7 @@ import 'package:klara_ui/klara_ui.dart';
 import 'file_icon.dart';
 import 'finder_service.dart';
 import 'finder_state.dart';
+import 'interactions.dart';
 import 'quick_look.dart';
 
 const _selectedBg = KlaraTokens.accent;
@@ -61,8 +62,24 @@ class _FinderViewState extends State<FinderView> {
 
   void _itemDown(FileEntry e, PointerDownEvent ev, {int? column}) {
     _itemHit = true;
-    if (ev.buttons != kPrimaryButton) return;
     final s = state;
+    if (ev.buttons == kSecondaryButton) {
+      if (!s.selection.contains(e)) {
+        column != null ? s.columnSelect(column, e) : s.selectOnly(e);
+      }
+      final sel = s.selectedEntries;
+      showFinderContextMenu(
+        context: context,
+        service: service,
+        global: ev.position,
+        sel: sel.isEmpty ? [e] : sel,
+        dir: service.files.parentOf(e.path),
+        window: s,
+      );
+      return;
+    }
+    if (ev.buttons != kPrimaryButton) return;
+    if (s.renaming != null && s.renaming != e.path) s.endRename();
     if (_clicks.isDouble(e.path, ev)) {
       service.openEntry(e, from: s, siblings: s.entries);
       return;
@@ -83,7 +100,39 @@ class _FinderViewState extends State<FinderView> {
   }
 
   void _emptyDown(PointerDownEvent ev) {
-    if (!_itemHit) state.clearSelection();
+    if (_itemHit) return;
+    state.clearSelection();
+    state.endRename();
+    if (ev.buttons == kSecondaryButton && !state.isSearching) {
+      showFinderContextMenu(context: context, service: service, global: ev.position, sel: const [], dir: state.path, window: state);
+    }
+  }
+
+  /// Wraps an item: selection on pointer-down, drag source, and (folders)
+  /// drop target with a highlight.
+  Widget _item(FileEntry e, Widget child, {int? column, BorderRadius radius = const BorderRadius.all(Radius.circular(8))}) {
+    Widget w = Listener(onPointerDown: (ev) => _itemDown(e, ev, column: column), child: child);
+    if (state.renaming != e.path) {
+      w = FileDraggable(entry: e, selection: () => state.selectedEntries, source: service.files.parentOf(e.path), child: w);
+    }
+    if (!e.isDir) return w;
+    final inner = w;
+    return FolderDropTarget(
+      service: service,
+      dir: e.path,
+      builder: (context, hover) => hover
+          ? DecoratedBox(
+              decoration: BoxDecoration(color: const Color(0x330A84FF), borderRadius: radius, border: Border.all(color: KlaraTokens.accent, width: 2)),
+              child: inner,
+            )
+          : inner,
+    );
+  }
+
+  Future<bool> _commitRename(FileEntry e, String name) async {
+    final ok = await service.rename(e, name);
+    if (ok) state.endRename();
+    return ok;
   }
 
   @override
@@ -123,33 +172,56 @@ class _FinderViewState extends State<FinderView> {
   }
 
   Widget _buildView(FinderWindowState s) {
+    final Widget view;
+    final focused = widget.focused && !service.desktopActive;
+    final h = _ItemHooks(wrap: _item, commitRename: _commitRename, cancelRename: s.endRename, service: service);
     if (s.mode != FinderViewMode.columns && s.entries.isEmpty) {
-      return Listener(
-        onPointerDown: _emptyDown,
-        behavior: HitTestBehavior.opaque,
+      view = SizedBox.expand(
         child: Center(
           child: Text(
-            s.loading ? 'Loading…' : 'This folder is empty',
+            s.isSearching
+                ? (s.searching ? 'Searching…' : 'No Results')
+                : s.loading
+                    ? 'Loading…'
+                    : (service.isTrash(s.path) ? 'Trash is empty' : 'This folder is empty'),
             style: finderText(color: const Color(0x66000000)),
           ),
         ),
       );
+    } else {
+      view = switch (s.mode) {
+        FinderViewMode.icons => _IconsView(state: s, focused: focused, hooks: h),
+        FinderViewMode.list => _ListView(state: s, focused: focused, hooks: h),
+        FinderViewMode.columns => _ColumnsView(state: s, focused: focused, hooks: h),
+        FinderViewMode.gallery => _GalleryView(state: s, focused: focused, hooks: h),
+      };
     }
-    final focused = widget.focused && !service.desktopActive;
-    return Listener(
-      onPointerDown: _emptyDown,
-      behavior: HitTestBehavior.translucent,
-      child: switch (s.mode) {
-        FinderViewMode.icons => _IconsView(state: s, focused: focused, onItemDown: _itemDown),
-        FinderViewMode.list => _ListView(state: s, focused: focused, onItemDown: _itemDown),
-        FinderViewMode.columns => _ColumnsView(state: s, focused: focused, onItemDown: _itemDown),
-        FinderViewMode.gallery => _GalleryView(state: s, focused: focused, onItemDown: _itemDown),
-      },
+    return FolderDropTarget(
+      service: service,
+      dir: s.isSearching || s.mode == FinderViewMode.columns ? null : s.path,
+      builder: (context, hover) => Listener(
+        onPointerDown: _emptyDown,
+        behavior: HitTestBehavior.translucent,
+        child: Container(
+          foregroundDecoration: hover
+              ? BoxDecoration(border: Border.all(color: const Color(0x990A84FF), width: 3))
+              : null,
+          child: view,
+        ),
+      ),
     );
   }
 }
 
-typedef _ItemDown = void Function(FileEntry e, PointerDownEvent ev, {int? column});
+/// What views need from the window: item wrapping and rename callbacks.
+class _ItemHooks {
+  const _ItemHooks({required this.wrap, required this.commitRename, required this.cancelRename, required this.service});
+
+  final Widget Function(FileEntry e, Widget child, {int? column, BorderRadius radius}) wrap;
+  final Future<bool> Function(FileEntry e, String name) commitRename;
+  final VoidCallback cancelRename;
+  final FinderService service;
+}
 
 // ── sidebar ──────────────────────────────────────────────────────────────────
 
@@ -167,13 +239,19 @@ class _Sidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final head = finderText(size: 11, weight: FontWeight.w600, color: const Color(0x66000000));
-    final current = service.placeFor(state.path);
-    Widget row(Place p) => _SidebarRow(
-          label: placeLabel(p),
-          icon: placeIcon(p),
-          selected: current == p,
-          onTap: () => state.go(service.files.pathOf(p)),
+    final files = service.files;
+    Widget row(String label, String icon, String path) => FolderDropTarget(
+          service: service,
+          dir: path,
+          builder: (context, hover) => _SidebarRow(
+            label: label,
+            icon: icon,
+            selected: state.path == path && !state.isSearching,
+            dropping: hover,
+            onTap: () => state.go(path),
+          ),
         );
+    Widget place(Place p) => row(placeLabel(p), p == Place.trash && service.trashFull.value ? 'user-trash-full' : placeIcon(p), service.pathOf(p));
     return Padding(
       padding: const EdgeInsets.all(8),
       child: GlassSurface(
@@ -197,16 +275,21 @@ class _Sidebar extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  child: ListView(
-                    padding: EdgeInsets.zero,
-                    children: [
-                      Padding(padding: const EdgeInsets.fromLTRB(16, 6, 0, 4), child: Text('Favourites', style: head)),
-                      for (final p in favourites) row(p),
-                      Padding(padding: const EdgeInsets.fromLTRB(16, 12, 0, 4), child: Text('Media', style: head)),
-                      for (final p in media) row(p),
-                      Padding(padding: const EdgeInsets.fromLTRB(16, 12, 0, 4), child: Text('Locations', style: head)),
-                      row(Place.trash),
-                    ],
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: service.trashFull,
+                    builder: (context, _, _) => ListView(
+                      padding: EdgeInsets.zero,
+                      children: [
+                        Padding(padding: const EdgeInsets.fromLTRB(16, 6, 0, 4), child: Text('Favourites', style: head)),
+                        for (final p in favourites) place(p),
+                        Padding(padding: const EdgeInsets.fromLTRB(16, 12, 0, 4), child: Text('Media', style: head)),
+                        for (final p in media) place(p),
+                        Padding(padding: const EdgeInsets.fromLTRB(16, 12, 0, 4), child: Text('Locations', style: head)),
+                        place(Place.computer),
+                        for (final v in files.volumes()) row(v.name, v.icon, v.path),
+                        place(Place.trash),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -219,11 +302,12 @@ class _Sidebar extends StatelessWidget {
 }
 
 class _SidebarRow extends StatefulWidget {
-  const _SidebarRow({required this.label, required this.icon, required this.selected, required this.onTap});
+  const _SidebarRow({required this.label, required this.icon, required this.selected, required this.onTap, this.dropping = false});
 
   final String label;
   final String icon;
   final bool selected;
+  final bool dropping;
   final VoidCallback onTap;
 
   @override
@@ -245,8 +329,13 @@ class _SidebarRowState extends State<_SidebarRow> {
           margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
-            color: widget.selected ? const Color(0x1F000000) : (_hover ? const Color(0x0D000000) : null),
+            color: widget.dropping
+                ? const Color(0x330A84FF)
+                : widget.selected
+                    ? const Color(0x1F000000)
+                    : (_hover ? const Color(0x0D000000) : null),
             borderRadius: BorderRadius.circular(8),
+            border: widget.dropping ? Border.all(color: KlaraTokens.accent, width: 1.5) : null,
           ),
           child: Row(children: [
             AppIcon(iconName: widget.icon, size: 16),
@@ -272,6 +361,7 @@ class _Toolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = state;
+    final trash = service.isTrash(s.path);
     return WindowDragArea(
       shell: service.shell,
       window: window,
@@ -289,7 +379,7 @@ class _Toolbar extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                service.titleFor(s.path),
+                s.isSearching ? 'Searching “${service.titleFor(s.path)}”' : service.titleFor(s.path),
                 overflow: TextOverflow.ellipsis,
                 style: finderText(
                   size: 15,
@@ -299,9 +389,165 @@ class _Toolbar extends StatelessWidget {
               ),
             ),
             _ViewSwitcher(state: s),
+            const SizedBox(width: 6),
+            Builder(
+              builder: (context) => _ToolButton(
+                glyph: Glyph.more,
+                enabled: true,
+                tooltip: 'Action',
+                onTap: () {
+                  final box = context.findRenderObject() as RenderBox;
+                  showFinderContextMenu(
+                    context: context,
+                    service: service,
+                    global: box.localToGlobal(Offset(0, box.size.height + 4)),
+                    sel: s.selectedEntries,
+                    dir: s.path,
+                    window: s,
+                  );
+                },
+              ),
+            ),
+            if (trash) ...[
+              const SizedBox(width: 6),
+              ValueListenableBuilder<bool>(
+                valueListenable: service.trashFull,
+                builder: (context, full, _) => _TextButton(label: 'Empty', enabled: full, onTap: service.emptyTrash),
+              ),
+            ],
+            const SizedBox(width: 8),
+            _SearchField(service: service, state: s, focused: focused),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _TextButton extends StatelessWidget {
+  const _TextButton({required this.label, required this.enabled, required this.onTap});
+
+  final String label;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: enabled ? onTap : null,
+      child: Container(
+        height: 26,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: const Color(0x12000000), borderRadius: BorderRadius.circular(7)),
+        child: Text(label, style: finderText(size: 12.5, weight: FontWeight.w500, color: enabled ? const Color(0xD9000000) : const Color(0x40000000))),
+      ),
+    );
+  }
+}
+
+/// Search field in the toolbar: searches the current folder and below.
+class _SearchField extends StatefulWidget {
+  const _SearchField({required this.service, required this.state, required this.focused});
+
+  final FinderService service;
+  final FinderWindowState state;
+  final bool focused;
+
+  @override
+  State<_SearchField> createState() => _SearchFieldState();
+}
+
+class _SearchFieldState extends State<_SearchField> {
+  final TextEditingController _text = TextEditingController();
+  final FocusNode _focus = FocusNode();
+  bool _has = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.service.addListener(_onService);
+    _focus.addListener(() => setState(() => _has = _focus.hasFocus));
+  }
+
+  @override
+  void didUpdateWidget(_SearchField old) {
+    super.didUpdateWidget(old);
+    if (old.service != widget.service) {
+      old.service.removeListener(_onService);
+      widget.service.addListener(_onService);
+    }
+    if (!widget.state.isSearching && _text.text.isNotEmpty && !_focus.hasFocus) _text.clear();
+  }
+
+  void _onService() {
+    if (widget.focused && widget.service.takeFindRequest()) _focus.requestFocus();
+  }
+
+  @override
+  void dispose() {
+    widget.service.removeListener(_onService);
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _has || _text.text.isNotEmpty;
+    return AnimatedContainer(
+      duration: KlaraTokens.fast,
+      width: active ? 200 : 140,
+      height: 28,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: const Color(0x0F000000),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _has ? const Color(0x800A84FF) : const Color(0x00000000), width: 2),
+      ),
+      child: Row(children: [
+        const GlyphIcon(Glyph.search, size: 13, color: Color(0x80000000)),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Stack(alignment: Alignment.centerLeft, children: [
+            if (_text.text.isEmpty) IgnorePointer(child: Text('Search', style: finderText(size: 12.5, color: const Color(0x66000000)))),
+            Focus(
+              onKeyEvent: (node, event) {
+                if (event is! KeyUpEvent && event.logicalKey == LogicalKeyboardKey.escape) {
+                  _text.clear();
+                  widget.state.search('');
+                  _focus.unfocus();
+                  setState(() {});
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: EditableText(
+                controller: _text,
+                focusNode: _focus,
+                style: finderText(size: 12.5),
+                cursorColor: KlaraTokens.accent,
+                backgroundCursorColor: const Color(0x33000000),
+                selectionColor: KlaraTokens.accent.withValues(alpha: 0.3),
+                maxLines: 1,
+                onChanged: (t) {
+                  setState(() {});
+                  widget.state.search(t);
+                },
+              ),
+            ),
+          ]),
+        ),
+        if (_text.text.isNotEmpty)
+          GestureDetector(
+            onTap: () {
+              _text.clear();
+              widget.state.search('');
+              setState(() {});
+            },
+            child: const GlyphIcon(Glyph.close, size: 12, color: Color(0x80000000)),
+          ),
+      ]),
     );
   }
 }
@@ -396,20 +642,33 @@ class _PathBar extends StatelessWidget {
               child: Row(children: [
                 for (var i = 0; i < crumbs.length; i++) ...[
                   if (i > 0) const Padding(padding: EdgeInsets.symmetric(horizontal: 2), child: GlyphIcon(Glyph.chevron, size: 10)),
-                  GestureDetector(
+                  FolderDropTarget(
+                    service: service,
+                    dir: crumbs[i],
+                    builder: (context, hover) => GestureDetector(
                     onTap: () => state.go(crumbs[i]),
+                    child: Container(
+                    color: hover ? const Color(0x330A84FF) : null,
                     child: Row(children: [
                       AppIcon(iconName: i == 0 ? 'drive-harddisk' : iconNameFor(FileEntry(path: crumbs[i], name: service.files.nameOf(crumbs[i]), isDir: true)), size: 13),
                       const SizedBox(width: 3),
-                      Text(i == 0 ? 'Disk' : service.titleFor(crumbs[i]), style: small),
+                      Text(i == 0 ? 'Computer' : service.titleFor(crumbs[i]), style: small),
                     ]),
+                  ),
+                  ),
                   ),
                 ],
               ]),
             ),
           ),
           const SizedBox(width: 12),
-          Text(sel > 0 ? '$sel of $n selected' : '$n items', style: small),
+          Text(
+            [
+              sel > 0 ? '$sel of $n selected' : '$n ${n == 1 ? 'item' : 'items'}',
+              if (state.freeBytes != null) '${formatSize(state.freeBytes!)} available',
+            ].join(', '),
+            style: small,
+          ),
         ],
       ),
     );
@@ -419,11 +678,11 @@ class _PathBar extends StatelessWidget {
 // ── Icons ────────────────────────────────────────────────────────────────────
 
 class _IconsView extends StatelessWidget {
-  const _IconsView({required this.state, required this.focused, required this.onItemDown});
+  const _IconsView({required this.state, required this.focused, required this.hooks});
 
   final FinderWindowState state;
   final bool focused;
-  final _ItemDown onItemDown;
+  final _ItemHooks hooks;
 
   static const cell = Size(100, 104);
 
@@ -439,9 +698,18 @@ class _IconsView extends StatelessWidget {
         itemCount: entries.length,
         itemBuilder: (context, i) {
           final e = entries[i];
-          return Listener(
-            onPointerDown: (ev) => onItemDown(e, ev),
-            child: IconTile(entry: e, selected: state.selection.contains(e), focused: focused),
+          final renaming = state.renaming == e.path;
+          return hooks.wrap(
+            e,
+            IconTile(
+              entry: e,
+              selected: state.selection.contains(e),
+              focused: focused,
+              cut: false,
+              nameEditor: renaming
+                  ? RenameField(entry: e, onCommit: (n) => hooks.commitRename(e, n), onCancel: hooks.cancelRename)
+                  : null,
+            ),
           );
         },
       );
@@ -458,6 +726,8 @@ class IconTile extends StatelessWidget {
     required this.focused,
     this.iconSize = 56,
     this.onWallpaper = false,
+    this.cut = false,
+    this.nameEditor,
   });
 
   final FileEntry entry;
@@ -465,6 +735,12 @@ class IconTile extends StatelessWidget {
   final bool focused;
   final double iconSize;
   final bool onWallpaper;
+
+  /// Dimmed (cut to the clipboard).
+  final bool cut;
+
+  /// Replaces the label while renaming.
+  final Widget? nameEditor;
 
   @override
   Widget build(BuildContext context) {
@@ -479,37 +755,59 @@ class IconTile extends StatelessWidget {
             color: selected ? const Color(0x2E000000) : null,
             borderRadius: BorderRadius.circular(8),
           ),
-          child: FileIcon(entry: entry, size: iconSize),
+          child: Stack(clipBehavior: Clip.none, children: [
+            Opacity(opacity: cut ? 0.5 : 1, child: FileIcon(entry: entry, size: iconSize)),
+            if (entry.isLink)
+              const Positioned(left: 0, bottom: 0, child: _AliasArrow()),
+          ]),
         ),
         const SizedBox(height: 3),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-          constraints: const BoxConstraints(maxWidth: 94),
-          decoration: BoxDecoration(color: labelBg, borderRadius: BorderRadius.circular(5)),
-          child: Text(
-            entry.name,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: finderText(size: 12, color: labelColor).copyWith(
-              shadows: onWallpaper && !selected ? KlaraTokens.textOnWallpaperShadow : null,
-              fontWeight: onWallpaper ? FontWeight.w500 : FontWeight.w400,
+        nameEditor ??
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              constraints: const BoxConstraints(maxWidth: 94),
+              decoration: BoxDecoration(color: labelBg, borderRadius: BorderRadius.circular(5)),
+              child: Text(
+                entry.displayName,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: finderText(size: 12, color: labelColor).copyWith(
+                  shadows: onWallpaper && !selected ? KlaraTokens.textOnWallpaperShadow : null,
+                  fontWeight: onWallpaper ? FontWeight.w500 : FontWeight.w400,
+                ),
+              ),
             ),
-          ),
-        ),
       ],
     );
   }
 }
 
+/// The little curved arrow on aliases (symbolic links).
+class _AliasArrow extends StatelessWidget {
+  const _AliasArrow();
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 14,
+        height: 14,
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFFFF),
+          borderRadius: BorderRadius.circular(3),
+          boxShadow: const [BoxShadow(color: Color(0x40000000), blurRadius: 1)],
+        ),
+        child: const Center(child: Text('↗', style: TextStyle(fontSize: 10, height: 1, color: Color(0xFF000000)))),
+      );
+}
+
 // ── List ─────────────────────────────────────────────────────────────────────
 
 class _ListView extends StatelessWidget {
-  const _ListView({required this.state, required this.focused, required this.onItemDown});
+  const _ListView({required this.state, required this.focused, required this.hooks});
 
   final FinderWindowState state;
   final bool focused;
-  final _ItemDown onItemDown;
+  final _ItemHooks hooks;
 
   static const rowH = 26.0;
 
@@ -558,9 +856,11 @@ class _ListView extends StatelessWidget {
               final sel = state.selection.contains(e);
               final fg = sel && focused ? const Color(0xFFFFFFFF) : const Color(0xE0000000);
               final dim = sel && focused ? const Color(0xD9FFFFFF) : const Color(0x8C000000);
-              return Listener(
-                onPointerDown: (ev) => onItemDown(e, ev),
-                child: Container(
+              final renaming = state.renaming == e.path;
+              return hooks.wrap(
+                e,
+                radius: BorderRadius.circular(6),
+                Container(
                   decoration: BoxDecoration(
                     color: sel ? (focused ? _selectedBg : _inactiveSelBg) : (i.isOdd ? const Color(0x08000000) : null),
                     borderRadius: BorderRadius.circular(6),
@@ -572,7 +872,18 @@ class _ListView extends StatelessWidget {
                     Expanded(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Text(e.name, overflow: TextOverflow.ellipsis, style: finderText(color: fg)),
+                        child: renaming
+                            ? Align(
+                                alignment: Alignment.centerLeft,
+                                child: RenameField(
+                                  entry: e,
+                                  center: false,
+                                  style: finderText(),
+                                  onCommit: (n) => hooks.commitRename(e, n),
+                                  onCancel: hooks.cancelRename,
+                                ),
+                              )
+                            : Text(e.displayName, overflow: TextOverflow.ellipsis, style: finderText(color: fg)),
                       ),
                     ),
                     SizedBox(
@@ -610,11 +921,11 @@ class _ListView extends StatelessWidget {
 // ── Columns ──────────────────────────────────────────────────────────────────
 
 class _ColumnsView extends StatefulWidget {
-  const _ColumnsView({required this.state, required this.focused, required this.onItemDown});
+  const _ColumnsView({required this.state, required this.focused, required this.hooks});
 
   final FinderWindowState state;
   final bool focused;
-  final _ItemDown onItemDown;
+  final _ItemHooks hooks;
 
   @override
   State<_ColumnsView> createState() => _ColumnsViewState();
@@ -658,10 +969,17 @@ class _ColumnsViewState extends State<_ColumnsView> {
       scrollDirection: Axis.horizontal,
       children: [
         for (var i = 0; i < cols.length; i++)
-          Container(
-            width: colWidth,
-            decoration: const BoxDecoration(border: Border(right: BorderSide(color: Color(0x14000000)))),
-            child: _column(s, i, cols[i], active),
+          FolderDropTarget(
+            service: widget.hooks.service,
+            dir: cols[i],
+            builder: (context, hover) => Container(
+              width: colWidth,
+              decoration: BoxDecoration(
+                color: hover ? const Color(0x1A0A84FF) : null,
+                border: const Border(right: BorderSide(color: Color(0x14000000))),
+              ),
+              child: _column(s, i, cols[i], active),
+            ),
           ),
         if (preview != null)
           SizedBox(width: math.max(colWidth * 1.3, 280), child: _PreviewColumn(entry: preview)),
@@ -685,9 +1003,12 @@ class _ColumnsViewState extends State<_ColumnsView> {
         final sel = s.selection.contains(e) || (index + 1 < s.columns.length && s.columns[index + 1] == e.path);
         final strong = sel && widget.focused && index == active;
         final fg = strong ? const Color(0xFFFFFFFF) : const Color(0xE0000000);
-        return Listener(
-          onPointerDown: (ev) => widget.onItemDown(e, ev, column: index),
-          child: Container(
+        final renaming = s.renaming == e.path;
+        return widget.hooks.wrap(
+          e,
+          column: index,
+          radius: BorderRadius.circular(5),
+          Container(
             padding: const EdgeInsets.symmetric(horizontal: 6),
             decoration: BoxDecoration(
               color: sel ? (strong ? _selectedBg : _inactiveSelBg) : null,
@@ -696,7 +1017,20 @@ class _ColumnsViewState extends State<_ColumnsView> {
             child: Row(children: [
               FileIcon(entry: e, size: 16, thumbnail: false),
               const SizedBox(width: 6),
-              Expanded(child: Text(e.name, overflow: TextOverflow.ellipsis, style: finderText(size: 12.5, color: fg))),
+              Expanded(
+                child: renaming
+                    ? Align(
+                        alignment: Alignment.centerLeft,
+                        child: RenameField(
+                          entry: e,
+                          center: false,
+                          style: finderText(size: 12.5),
+                          onCommit: (n) => widget.hooks.commitRename(e, n),
+                          onCancel: widget.hooks.cancelRename,
+                        ),
+                      )
+                    : Text(e.displayName, overflow: TextOverflow.ellipsis, style: finderText(size: 12.5, color: fg)),
+              ),
               if (e.isDir) GlyphIcon(Glyph.chevron, size: 10, color: strong ? const Color(0xFFFFFFFF) : const Color(0x80000000)),
             ]),
           ),
@@ -720,7 +1054,7 @@ class _PreviewColumn extends StatelessWidget {
         children: [
           Expanded(child: FilePreview(entry: entry, compact: true)),
           const SizedBox(height: 10),
-          Text(entry.name, textAlign: TextAlign.center, style: finderText(weight: FontWeight.w600)),
+          Text(entry.displayName, textAlign: TextAlign.center, style: finderText(weight: FontWeight.w600)),
           const SizedBox(height: 2),
           Text('${kindLabel(entry)} · ${formatSize(entry.size)}', style: dim),
           Text('Modified ${formatDate(entry.modified)}', style: dim),
@@ -733,11 +1067,11 @@ class _PreviewColumn extends StatelessWidget {
 // ── Gallery ──────────────────────────────────────────────────────────────────
 
 class _GalleryView extends StatefulWidget {
-  const _GalleryView({required this.state, required this.focused, required this.onItemDown});
+  const _GalleryView({required this.state, required this.focused, required this.hooks});
 
   final FinderWindowState state;
   final bool focused;
-  final _ItemDown onItemDown;
+  final _ItemHooks hooks;
 
   @override
   State<_GalleryView> createState() => _GalleryViewState();
@@ -771,6 +1105,7 @@ class _GalleryViewState extends State<_GalleryView> {
         _strip.animateTo(target, duration: KlaraTokens.medium, curve: Curves.easeOutCubic);
       });
     }
+    final renaming = current != null && s.renaming == current.path;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -787,7 +1122,15 @@ class _GalleryViewState extends State<_GalleryView> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Text(current.name, style: finderText(weight: FontWeight.w600)),
+                    if (renaming)
+                      RenameField(
+                        entry: current,
+                        style: finderText(weight: FontWeight.w600),
+                        onCommit: (n) => widget.hooks.commitRename(current, n),
+                        onCancel: widget.hooks.cancelRename,
+                      )
+                    else
+                      Text(current.displayName, style: finderText(weight: FontWeight.w600)),
                     Text(
                       '${kindLabel(current)}${current.isDir ? '' : ' · ${formatSize(current.size)}'} · ${formatDate(current.modified)}',
                       style: finderText(size: 11.5, color: const Color(0x8C000000)),
@@ -806,9 +1149,9 @@ class _GalleryViewState extends State<_GalleryView> {
             itemBuilder: (context, i) {
               final e = entries[i];
               final selected = s.selection.contains(e);
-              return Listener(
-                onPointerDown: (ev) => widget.onItemDown(e, ev),
-                child: Container(
+              return widget.hooks.wrap(
+                e,
+                Container(
                   width: thumb,
                   padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
