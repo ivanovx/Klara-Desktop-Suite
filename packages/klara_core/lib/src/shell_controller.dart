@@ -6,6 +6,11 @@ import 'app_entry.dart';
 enum AppRunState { launching, running }
 
 /// A top-level window (an `xdg_toplevel` once the Wayland backend exists).
+///
+/// The shell UI never animates by itself deciding state: it diffs the
+/// previous and current [ShellWindow] and animates the transition
+/// (appear, close, minimize ↔ restore, zoom, fullscreen). So a backend only
+/// has to report state; no separate animation events are needed.
 @immutable
 class ShellWindow {
   const ShellWindow({
@@ -14,20 +19,49 @@ class ShellWindow {
     required this.title,
     required this.rect,
     this.minimized = false,
+    this.zoomed = false,
+    this.fullscreen = false,
+    this.restoreRect,
   });
 
   final int id;
   final String appId;
   final String title;
+
+  /// Last *committed* geometry, in desktop coordinates.
   final Rect rect;
   final bool minimized;
 
-  ShellWindow copyWith({String? title, Rect? rect, bool? minimized}) => ShellWindow(
+  /// Filling the work area (green button with ⌥ / double-click title).
+  final bool zoomed;
+
+  /// Covering the whole screen; Pane and Dock hide.
+  final bool fullscreen;
+
+  /// Geometry to go back to when leaving zoom or fullscreen.
+  final Rect? restoreRect;
+
+  /// Geometry change that the UI should animate (vs. follow a drag 1:1).
+  bool modeDiffers(ShellWindow other) => zoomed != other.zoomed || fullscreen != other.fullscreen;
+
+  ShellWindow copyWith({
+    String? title,
+    Rect? rect,
+    bool? minimized,
+    bool? zoomed,
+    bool? fullscreen,
+    Rect? restoreRect,
+    bool clearRestoreRect = false,
+  }) =>
+      ShellWindow(
         id: id,
         appId: appId,
         title: title ?? this.title,
         rect: rect ?? this.rect,
         minimized: minimized ?? this.minimized,
+        zoomed: zoomed ?? this.zoomed,
+        fullscreen: fullscreen ?? this.fullscreen,
+        restoreRect: clearRestoreRect ? null : (restoreRect ?? this.restoreRect),
       );
 }
 
@@ -71,6 +105,34 @@ abstract class ShellController extends ChangeNotifier {
   void restoreWindow(int windowId);
   void closeWindow(int windowId);
   void moveWindow(int windowId, Offset delta);
+
+  /// Ask for a new geometry (interactive resize). On Wayland this sends
+  /// `xdg_toplevel.configure`; [windows] only changes once the client has
+  /// committed a buffer of the new size, so the UI never shows a stretched
+  /// or black frame.
+  void resizeWindow(int windowId, Rect rect);
+
+  /// Toggle filling the [workArea]. Leaving restores the previous rect.
+  void toggleZoom(int windowId);
+
+  /// Toggle covering the whole screen. Leaving restores the previous rect.
+  void toggleFullscreen(int windowId);
+
+  /// Screen size and the area left free by Pane and Dock; reported by the
+  /// shell UI whenever its layout changes. Used for zoom and fullscreen.
+  void setScreen(Size screen, Rect workArea);
+  Size get screenSize;
+  Rect get workArea;
+
+  /// Topmost visible fullscreen window, if any.
+  ShellWindow? get fullscreenWindow {
+    for (final w in windows.reversed) {
+      if (w.minimized) continue;
+      return w.fullscreen ? w : null;
+    }
+    return null;
+  }
+
   void setPinned(String appId, bool pinned);
 
   /// Move a pinned app to [toIndex] within [pinnedAppIds] (Dock drag reorder).

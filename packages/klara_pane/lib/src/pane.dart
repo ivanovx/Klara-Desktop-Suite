@@ -34,6 +34,7 @@ class Pane extends StatefulWidget {
     this.use24h = false,
     this.statusItems,
     this.onSystemAction,
+    this.solid = false,
   });
 
   final ShellController controller;
@@ -41,6 +42,9 @@ class Pane extends StatefulWidget {
   /// Brightness of the wallpaper behind the bar: dark → white text.
   final Brightness backdropBrightness;
   final bool use24h;
+
+  /// Force an opaque bar (e.g. revealed over a fullscreen window).
+  final bool solid;
 
   /// Defaults to [defaultStatusItems].
   final List<PaneStatusItem>? statusItems;
@@ -237,7 +241,7 @@ class _PaneState extends State<Pane> {
     _lastFocusedApp = c.focusedAppId;
 
     final glass = GlassSettings.of(context);
-    final solid = glass.reduceTransparency;
+    final solid = glass.reduceTransparency || widget.solid;
     final darkText = solid ? glass.dark : widget.backdropBrightness == Brightness.dark;
     final fg = darkText ? const Color(0xFFFFFFFF) : const Color(0xE6000000);
     final shadows = solid ? null : KlaraTokens.textOnWallpaperShadow;

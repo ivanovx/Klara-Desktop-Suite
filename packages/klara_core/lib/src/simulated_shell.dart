@@ -138,8 +138,76 @@ class SimulatedShell extends ShellController {
   @override
   void moveWindow(int windowId, Offset delta) {
     final w = _byId(windowId);
+    if (w == null || w.fullscreen) return;
+    var r = w.rect.shift(delta);
+    // The title bar may not slide under the Pane.
+    if (r.top < _workArea.top) r = r.shift(Offset(0, _workArea.top - r.top));
+    // Dragging a zoomed window "unzooms" it but keeps its size.
+    _replace(w.copyWith(rect: r, zoomed: false, clearRestoreRect: w.zoomed));
+    notifyListeners();
+  }
+
+  @override
+  void resizeWindow(int windowId, Rect rect) {
+    final w = _byId(windowId);
+    if (w == null || w.fullscreen) return;
+    // A real client would answer the configure with a commit; here we
+    // "commit" immediately.
+    _replace(w.copyWith(rect: rect, zoomed: false, clearRestoreRect: w.zoomed));
+    notifyListeners();
+  }
+
+  @override
+  void toggleZoom(int windowId) {
+    final w = _byId(windowId);
+    if (w == null || w.fullscreen) return;
+    if (w.zoomed) {
+      _replace(w.copyWith(rect: w.restoreRect ?? w.rect, zoomed: false, clearRestoreRect: true));
+    } else {
+      _replace(w.copyWith(rect: _workArea, zoomed: true, restoreRect: w.rect));
+    }
+    _raise(windowId);
+    notifyListeners();
+  }
+
+  @override
+  void toggleFullscreen(int windowId) {
+    final w = _byId(windowId);
     if (w == null) return;
-    _replace(w.copyWith(rect: w.rect.shift(delta)));
+    if (w.fullscreen) {
+      _replace(w.copyWith(rect: w.restoreRect ?? w.rect, fullscreen: false, clearRestoreRect: true));
+    } else {
+      // A zoomed window leaves fullscreen back to its un-zoomed rect.
+      final back = w.zoomed ? (w.restoreRect ?? w.rect) : w.rect;
+      _replace(w.copyWith(
+        rect: Offset.zero & _screen,
+        fullscreen: true,
+        zoomed: false,
+        restoreRect: back,
+      ));
+    }
+    _raise(windowId);
+    notifyListeners();
+  }
+
+  Size _screen = const Size(1440, 900);
+  Rect _workArea = const Rect.fromLTWH(0, 30, 1440, 780);
+
+  @override
+  Size get screenSize => _screen;
+  @override
+  Rect get workArea => _workArea;
+
+  @override
+  void setScreen(Size screen, Rect workArea) {
+    if (screen == _screen && workArea == _workArea) return;
+    _screen = screen;
+    _workArea = workArea;
+    // Keep zoomed / fullscreen windows fitted to the new screen.
+    for (final w in _windows.toList()) {
+      if (w.fullscreen) _replace(w.copyWith(rect: Offset.zero & screen));
+      if (w.zoomed) _replace(w.copyWith(rect: workArea));
+    }
     notifyListeners();
   }
 
@@ -179,6 +247,10 @@ class SimulatedShell extends ShellController {
         if (top != null) closeWindow(top.id);
       case 'minimize':
         if (top != null) minimizeWindow(top.id);
+      case 'zoom':
+        if (top != null) toggleZoom(top.id);
+      case 'enter_fullscreen':
+        if (top != null) toggleFullscreen(top.id);
       case 'hide':
         for (final w in _windows.where((w) => w.appId == appId).toList()) {
           _replace(w.copyWith(minimized: true));
@@ -242,6 +314,15 @@ class SimulatedShell extends ShellController {
       if (w.appId == appId && !w.minimized) return w;
     }
     return null;
+  }
+
+  void _raise(int windowId) {
+    final w = _byId(windowId);
+    if (w == null) return;
+    _windows
+      ..remove(w)
+      ..add(w);
+    _focused = w.appId;
   }
 
   void _replace(ShellWindow w) {

@@ -7,4 +7,5 @@ export 'src/glass_settings.dart';
 export 'src/glass_surface.dart';
 export 'src/icon_theme.dart';
 export 'src/klara_logo.dart';
+export 'src/motion.dart';
 export 'src/tokens.dart';

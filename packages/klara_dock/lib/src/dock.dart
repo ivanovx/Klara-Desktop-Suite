@@ -66,6 +66,9 @@ class Dock extends StatefulWidget {
   /// Vertical room the Dock needs (bar + magnified icons + label).
   static double heightFor(DockMetrics m) => m.bottomMargin + m.padding + m.maxIconSize + 52;
 
+  /// Space at the bottom of the screen that zoomed windows leave free.
+  static double reservedHeight(DockMetrics m) => m.bottomMargin * 2 + m.barHeight;
+
   @override
   State<Dock> createState() => _DockState();
 }
@@ -289,8 +292,9 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    final anchors = ShellAnchorsScope.maybeOf(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.controller, _hover]),
+      listenable: Listenable.merge([widget.controller, _hover, anchors?.inFlight]),
       builder: (context, _) => LayoutBuilder(builder: _buildDock),
     );
   }
@@ -363,6 +367,19 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
     }
 
     final dotColor = glass.dark ? const Color(0xCCFFFFFF) : const Color(0xB3000000);
+    final anchors = ShellAnchorsScope.maybeOf(context);
+    final inFlight = anchors?.inFlight.value ?? const <String>{};
+    final tileRects = <String, Rect>{};
+    if (anchors != null) {
+      // Publish tile rects in global coordinates once laid out.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final box = context.findRenderObject() as RenderBox?;
+        if (box == null || !box.hasSize) return;
+        final origin = box.localToGlobal(Offset.zero);
+        anchors.publish({for (final e in tileRects.entries) e.key: e.value.shift(origin)});
+      });
+    }
     final children = <Widget>[
       // Invisible hit area: bar plus the magnified icons above it, so moving
       // between tall icons never "leaves" the Dock.
@@ -403,13 +420,15 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
         continue;
       }
       final size = m.iconSize * s.scale;
+      final left = _baseLeft + s.left + m.gap / 2;
+      tileRects[item.key] = Rect.fromLTWH(left, Dock.heightFor(m) - iconBottom - size, size, size);
       children.add(Positioned(
         key: ValueKey(item.key),
-        left: _baseLeft + s.left + m.gap / 2,
+        left: left,
         bottom: iconBottom,
         width: size,
         height: size,
-        child: _tile(item, size, items, layout, hidden: item.key == draggedKey),
+        child: _tile(item, size, items, layout, hidden: item.key == draggedKey || inFlight.contains(item.key)),
       ));
       if (item.running) {
         children.add(Positioned(
