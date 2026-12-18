@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_dock/klara_dock.dart';
@@ -55,7 +56,7 @@ void main() {
   testWidgets('dragging an icon right reorders to where it is dropped', (tester) async {
     final shell = await _pump(tester);
     final start = _iconCenter(1); // 'a'
-    final target = _iconCenter(3); // where 'c' was
+    final target = _iconCenter(3).translate(20, 0); // past the middle of 'c'
     final g = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
     await tester.pump();
     const steps = 20;
@@ -64,6 +65,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     await tester.pump(const Duration(milliseconds: 300));
+    // The floating icon must sit under the pointer.
+    final icon = tester.getRect(find.byKey(const ValueKey('dock-drag-icon')));
+    expect((icon.topCenter.dx - target.dx).abs(), lessThan(1));
     final midDrag = [...shell.pinnedAppIds];
     await g.up();
     await tester.pumpAndSettle();

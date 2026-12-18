@@ -457,6 +457,7 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
           left: dragLocal.dx - size / 2,
           top: dragLocal.dy - size / 2,
           child: IgnorePointer(
+            key: const ValueKey('dock-drag-icon'),
             child: Opacity(
               opacity: _dragRemoving ? 0.7 : 1,
               child: Column(
