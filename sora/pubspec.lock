@@ -113,6 +113,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  klara_finder:
+    dependency: "direct main"
+    description:
+      path: "../packages/klara_finder"
+      relative: true
+    source: path
+    version: "0.1.0"
   klara_pane:
     dependency: "direct main"
     description:
@@ -124,6 +131,13 @@ packages:
     dependency: "direct main"
     description:
       path: "../packages/klara_ui"
+      relative: true
+    source: path
+    version: "0.1.0"
+  klara_wayland:
+    dependency: "direct main"
+    description:
+      path: "../packages/klara_wayland"
       relative: true
     source: path
     version: "0.1.0"

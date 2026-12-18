@@ -15,6 +15,9 @@ class AppEntry {
     required this.iconName,
     this.extraMenus = const [],
     this.persistent = false,
+    this.fileMenu = StandardMenus.file,
+    this.viewMenu = StandardMenus.view,
+    this.exec,
   });
 
   final String id;
@@ -30,6 +33,14 @@ class AppEntry {
   /// Persistent apps (Finder) are always running and cannot be quit.
   final bool persistent;
 
+  /// Replacements for the standard File / View menus.
+  final MenuBarMenu fileMenu;
+  final MenuBarMenu viewMenu;
+
+  /// Command line that starts the app as a Wayland client under Klara
+  /// (argv, no shell). Null: the app is simulated or runs in-process.
+  final List<String>? exec;
+
   List<MenuBarMenu> get menus =>
-      StandardMenus.standard(name, canQuit: !persistent, middle: extraMenus);
+      StandardMenus.standard(name, canQuit: !persistent, middle: extraMenus, fileMenu: fileMenu, viewMenu: viewMenu);
 }

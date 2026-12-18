@@ -17,6 +17,10 @@ dependencies:
     path: ../packages/klara_dock
   klara_pane:
     path: ../packages/klara_pane
+  klara_finder:
+    path: ../packages/klara_finder
+  klara_wayland:
+    path: ../packages/klara_wayland
 
 dev_dependencies:
   flutter_test:

@@ -93,6 +93,28 @@ abstract final class StandardMenus {
     MenuAction('enter_fullscreen', 'Enter Full Screen', shortcut: '⌃⌘F'),
   ]);
 
+  /// File and View menus of the file manager.
+  static const finderFile = MenuBarMenu('File', [
+    MenuAction('new_window', 'New Finder Window', shortcut: '⌘N'),
+    MenuAction('open', 'Open', shortcut: '⌘O'),
+    MenuDivider(),
+    MenuAction('quick_look', 'Quick Look', shortcut: '⌘Y'),
+    MenuAction('get_info', 'Get Info', shortcut: '⌘I', enabled: false),
+    MenuDivider(),
+    MenuAction('close_window', 'Close Window', shortcut: '⌘W'),
+  ]);
+
+  static const finderView = MenuBarMenu('View', [
+    MenuAction('view_icons', 'as Icons', shortcut: '⌘1'),
+    MenuAction('view_list', 'as List', shortcut: '⌘2'),
+    MenuAction('view_columns', 'as Columns', shortcut: '⌘3'),
+    MenuAction('view_gallery', 'as Gallery', shortcut: '⌘4'),
+    MenuDivider(),
+    MenuAction('toggle_sidebar', 'Hide Sidebar', shortcut: '⌃⌘S'),
+    MenuDivider(),
+    MenuAction('enter_fullscreen', 'Enter Full Screen', shortcut: '⌃⌘F'),
+  ]);
+
   static const go = MenuBarMenu('Go', [
     MenuAction('go_back', 'Back', shortcut: '⌘['),
     MenuAction('go_forward', 'Forward', shortcut: '⌘]'),
@@ -121,6 +143,8 @@ abstract final class StandardMenus {
     String appName, {
     bool canQuit = true,
     List<MenuBarMenu> middle = const [],
+    MenuBarMenu fileMenu = file,
+    MenuBarMenu viewMenu = view,
   }) =>
-      [appMenu(appName, canQuit: canQuit), file, edit, view, ...middle, window, help];
+      [appMenu(appName, canQuit: canQuit), fileMenu, edit, viewMenu, ...middle, window, help];
 }

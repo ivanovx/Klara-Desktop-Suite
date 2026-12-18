@@ -13,7 +13,7 @@ class SimulatedShell extends ShellController {
     required List<AppEntry> catalog,
     required List<String> pinned,
     this.launchDelay = const Duration(milliseconds: 1500),
-  })  : _catalog = List.unmodifiable(catalog),
+  })  : _catalog = [...catalog],
         _pinned = [...pinned] {
     _running[finderAppId] = AppRunState.running;
     _openWindow(finderAppId);
@@ -27,10 +27,13 @@ class SimulatedShell extends ShellController {
   final Map<String, Timer> _launchTimers = {};
   String _focused = finderAppId;
   String? _exposed;
+  bool _exposeActive = false;
   int _nextWindowId = 1;
+  int _spaceCount = 2;
+  int _space = 0;
 
   @override
-  List<AppEntry> get catalog => _catalog;
+  List<AppEntry> get catalog => List.unmodifiable(_catalog);
   @override
   List<String> get pinnedAppIds => List.unmodifiable(_pinned);
   @override
@@ -41,6 +44,83 @@ class SimulatedShell extends ShellController {
   String get focusedAppId => _focused;
   @override
   String? get exposedAppId => _exposed;
+  @override
+  bool get exposeActive => _exposeActive;
+  @override
+  int get spaceCount => _spaceCount;
+  @override
+  int get currentSpace => _space;
+
+  // ── Spaces ───────────────────────────────────────────────────────────────
+
+  @override
+  void switchSpace(int index) {
+    final i = index.clamp(0, _spaceCount - 1);
+    final changed = i != _space;
+    _space = i;
+    _exposeActive = false;
+    _exposed = null;
+    if (changed) _focusTopmost();
+    notifyListeners();
+  }
+
+  @override
+  void addSpace() {
+    if (_spaceCount >= 16) return;
+    _spaceCount++;
+    notifyListeners();
+  }
+
+  @override
+  void removeSpace(int index) {
+    if (_spaceCount <= 1 || index < 0 || index >= _spaceCount) return;
+    final target = index == 0 ? 0 : index - 1;
+    for (var k = 0; k < _windows.length; k++) {
+      final w = _windows[k];
+      if (w.space == index) {
+        _windows[k] = w.copyWith(space: target);
+      } else if (w.space > index) {
+        _windows[k] = w.copyWith(space: w.space - 1);
+      }
+    }
+    _spaceCount--;
+    if (_space > index || _space >= _spaceCount) _space = (_space - 1).clamp(0, _spaceCount - 1);
+    _focusTopmost();
+    notifyListeners();
+  }
+
+  @override
+  void moveWindowToSpace(int windowId, int space) {
+    final w = _byId(windowId);
+    if (w == null || space < 0 || space >= _spaceCount || w.space == space) return;
+    _replace(w.copyWith(space: space));
+    if (w.appId == _focused) _focusTopmost();
+    notifyListeners();
+  }
+
+  @override
+  int openWindow(String appId, {String? title, Rect? rect}) {
+    if (!_running.containsKey(appId)) _running[appId] = AppRunState.running;
+    final id = _openWindow(appId, title: title, rect: rect);
+    _focused = appId;
+    notifyListeners();
+    return id;
+  }
+
+  @override
+  void setWindowTitle(int windowId, String title) {
+    final w = _byId(windowId);
+    if (w == null || w.title == title) return;
+    _replace(w.copyWith(title: title));
+    notifyListeners();
+  }
+
+  @override
+  void focusDesktop() {
+    if (_focused == finderAppId) return;
+    _focused = finderAppId;
+    notifyListeners();
+  }
 
   @override
   void launch(String appId) {
@@ -68,16 +148,21 @@ class SimulatedShell extends ShellController {
       return;
     }
     if (_running[appId] == AppRunState.launching) return;
-    final visible = _windows.where((w) => w.appId == appId && !w.minimized).toList();
-    if (visible.isEmpty) {
-      final minimized = _windows.where((w) => w.appId == appId).toList();
-      if (minimized.isNotEmpty) {
-        _replace(minimized.last.copyWith(minimized: false));
-        visible.add(_windows.firstWhere((w) => w.id == minimized.last.id));
+    bool here(ShellWindow w) => w.appId == appId && w.space == _space;
+    if (!_windows.any((w) => here(w) && !w.minimized)) {
+      final elsewhere = _windows.where((w) => w.appId == appId && !w.minimized).toList();
+      final minimized = _windows.where((w) => w.appId == appId && w.minimized).toList();
+      if (elsewhere.isNotEmpty) {
+        // Like macOS: activating an app jumps to the Space of its window.
+        _space = elsewhere.last.space;
+      } else if (minimized.isNotEmpty) {
+        _replace(minimized.last.copyWith(minimized: false, space: _space));
       } else {
         _openWindow(appId);
       }
     }
+    _exposeActive = false;
+    _exposed = null;
     // Raise all of the app's windows, keeping their relative order.
     final raised = _windows.where((w) => w.appId == appId).toList();
     _windows
@@ -108,6 +193,9 @@ class SimulatedShell extends ShellController {
       ..remove(w)
       ..add(w);
     _focused = w.appId;
+    _space = w.space;
+    _exposeActive = false;
+    _exposed = null;
     notifyListeners();
   }
 
@@ -115,6 +203,7 @@ class SimulatedShell extends ShellController {
   void minimizeWindow(int windowId) {
     final w = _byId(windowId);
     if (w == null || w.minimized) return;
+    // Like macOS the app stays active after minimizing its window.
     _replace(w.copyWith(minimized: true));
     notifyListeners();
   }
@@ -124,14 +213,20 @@ class SimulatedShell extends ShellController {
     final w = _byId(windowId);
     if (w == null) return;
     _windows.remove(w);
-    _windows.add(w.copyWith(minimized: false));
+    // A minimized window comes back on the Space you are looking at.
+    _windows.add(w.copyWith(minimized: false, space: w.minimized ? _space : w.space));
+    if (!w.minimized) _space = w.space;
     _focused = w.appId;
+    _exposeActive = false;
+    _exposed = null;
     notifyListeners();
   }
 
   @override
   void closeWindow(int windowId) {
+    final w = _byId(windowId);
     _windows.removeWhere((w) => w.id == windowId);
+    if (w != null && w.appId == _focused && _topWindowOf(w.appId) == null) _focusTopmost();
     notifyListeners();
   }
 
@@ -235,6 +330,7 @@ class SimulatedShell extends ShellController {
 
   @override
   void performMenuAction(String appId, String actionId) {
+    if (dispatchToInProcessApp(appId, actionId)) return;
     final top = _topWindowOf(appId);
     switch (actionId) {
       case 'quit':
@@ -269,15 +365,17 @@ class SimulatedShell extends ShellController {
   }
 
   @override
-  void requestExpose(String appId) {
+  void requestExpose(String? appId) {
     _exposed = appId;
+    _exposeActive = true;
     notifyListeners();
   }
 
   @override
   void dismissExpose() {
-    if (_exposed == null) return;
+    if (!_exposeActive) return;
     _exposed = null;
+    _exposeActive = false;
     notifyListeners();
   }
 
@@ -289,17 +387,52 @@ class SimulatedShell extends ShellController {
     super.dispose();
   }
 
+  // ── hooks for real backends (WaylandShell) ──────────────────────────────
+
+  /// Id the next window will get (lets a backend map ids before listeners run).
+  @protected
+  int get nextWindowId => _nextWindowId;
+
+  /// Add an app discovered at runtime (a client with an unknown app id).
+  @protected
+  void registerApp(AppEntry app) {
+    if (appById(app.id) == null) _catalog.add(app);
+  }
+
+  /// Set (or clear, with null) an app's run state without opening windows.
+  @protected
+  void setRunState(String appId, AppRunState? state) {
+    if (state == null) {
+      if (appById(appId)?.persistent ?? false) return;
+      _launchTimers.remove(appId)?.cancel();
+      _running.remove(appId);
+      if (_focused == appId) _focusTopmost();
+    } else {
+      _running[appId] = state;
+    }
+    notifyListeners();
+  }
+
+  /// Replace a window's state (e.g. the size a client committed).
+  @protected
+  void updateWindow(ShellWindow w) {
+    _replace(w);
+    notifyListeners();
+  }
+
   // ── helpers ──────────────────────────────────────────────────────────────
 
-  void _openWindow(String appId) {
+  int _openWindow(String appId, {String? title, Rect? rect}) {
     final n = _nextWindowId++;
     final cascade = (n % 8) * 30.0;
     _windows.add(ShellWindow(
       id: n,
       appId: appId,
-      title: appById(appId)?.name ?? appId,
-      rect: Rect.fromLTWH(180 + cascade, 90 + cascade, 760, 470),
+      title: title ?? appById(appId)?.name ?? appId,
+      rect: rect ?? Rect.fromLTWH(180 + cascade, 90 + cascade, 760, 470),
+      space: _space,
     ));
+    return n;
   }
 
   ShellWindow? _byId(int id) {
@@ -311,7 +444,7 @@ class SimulatedShell extends ShellController {
 
   ShellWindow? _topWindowOf(String appId) {
     for (final w in _windows.reversed) {
-      if (w.appId == appId && !w.minimized) return w;
+      if (w.appId == appId && !w.minimized && w.space == _space) return w;
     }
     return null;
   }
@@ -332,7 +465,7 @@ class SimulatedShell extends ShellController {
 
   void _focusTopmost() {
     for (final w in _windows.reversed) {
-      if (!w.minimized) {
+      if (!w.minimized && w.space == _space) {
         _focused = w.appId;
         return;
       }

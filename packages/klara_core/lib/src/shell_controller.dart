@@ -9,8 +9,8 @@ enum AppRunState { launching, running }
 ///
 /// The shell UI never animates by itself deciding state: it diffs the
 /// previous and current [ShellWindow] and animates the transition
-/// (appear, close, minimize ↔ restore, zoom, fullscreen). So a backend only
-/// has to report state; no separate animation events are needed.
+/// (appear, close, minimize ↔ restore, zoom, fullscreen, space change).
+/// So a backend only has to report state; no separate animation events.
 @immutable
 class ShellWindow {
   const ShellWindow({
@@ -18,6 +18,7 @@ class ShellWindow {
     required this.appId,
     required this.title,
     required this.rect,
+    this.space = 0,
     this.minimized = false,
     this.zoomed = false,
     this.fullscreen = false,
@@ -30,9 +31,12 @@ class ShellWindow {
 
   /// Last *committed* geometry, in desktop coordinates.
   final Rect rect;
+
+  /// Index of the Space (virtual desktop) the window lives on.
+  final int space;
   final bool minimized;
 
-  /// Filling the work area (green button with ⌥ / double-click title).
+  /// Filling the work area (⌥ + green button / double-click title).
   final bool zoomed;
 
   /// Covering the whole screen; Pane and Dock hide.
@@ -47,6 +51,7 @@ class ShellWindow {
   ShellWindow copyWith({
     String? title,
     Rect? rect,
+    int? space,
     bool? minimized,
     bool? zoomed,
     bool? fullscreen,
@@ -58,12 +63,17 @@ class ShellWindow {
         appId: appId,
         title: title ?? this.title,
         rect: rect ?? this.rect,
+        space: space ?? this.space,
         minimized: minimized ?? this.minimized,
         zoomed: zoomed ?? this.zoomed,
         fullscreen: fullscreen ?? this.fullscreen,
         restoreRect: clearRestoreRect ? null : (restoreRect ?? this.restoreRect),
       );
 }
+
+/// Handles menu actions for an app that runs inside the shell process
+/// (Finder today). Returns true when it handled the action.
+typedef InProcessMenuHandler = bool Function(String actionId);
 
 /// The contract between the shell UI (Dock, Pane, Sora) and whatever runs
 /// the apps: [SimulatedShell] today, the Klara Wayland compositor later.
@@ -77,14 +87,45 @@ abstract class ShellController extends ChangeNotifier {
   /// Running apps in launch order.
   Map<String, AppRunState> get runningApps;
 
-  /// Windows in stacking order: first is bottom, last is top.
+  /// Windows of all Spaces in stacking order: first is bottom, last is top.
   List<ShellWindow> get windows;
 
   /// The app whose menus the Pane shows. Never null: falls back to Finder.
   String get focusedAppId;
 
-  /// App currently shown in Exposé, if any.
+  // ── Spaces ───────────────────────────────────────────────────────────────
+
+  int get spaceCount;
+  int get currentSpace;
+
+  /// Show Space [index]; its windows slide in, focus follows.
+  void switchSpace(int index);
+  void addSpace();
+
+  /// Remove a Space; its windows move to the neighbouring one.
+  void removeSpace(int index);
+  void moveWindowToSpace(int windowId, int space);
+
+  /// Windows of the current Space, bottom to top.
+  List<ShellWindow> get spaceWindows => [
+        for (final w in windows)
+          if (w.space == currentSpace) w,
+      ];
+
+  // ── Exposé / Mission Control ─────────────────────────────────────────────
+
+  /// Whether windows are currently spread out.
+  bool get exposeActive;
+
+  /// App whose windows are spread out; null while [exposeActive] means
+  /// Mission Control (all windows of the current Space + Spaces bar).
   String? get exposedAppId;
+
+  /// [appId] null = Mission Control.
+  void requestExpose(String? appId);
+  void dismissExpose();
+
+  // ── apps & windows ───────────────────────────────────────────────────────
 
   AppEntry? appById(String id) {
     for (final app in catalog) {
@@ -97,9 +138,34 @@ abstract class ShellController extends ChangeNotifier {
 
   bool isPinned(String appId) => pinnedAppIds.contains(appId);
 
+  ShellWindow? windowById(int id) {
+    for (final w in windows) {
+      if (w.id == id) return w;
+    }
+    return null;
+  }
+
+  /// Topmost visible window of [appId] on the current Space.
+  ShellWindow? topWindowOf(String appId) {
+    for (final w in windows.reversed) {
+      if (w.appId == appId && !w.minimized && w.space == currentSpace) return w;
+    }
+    return null;
+  }
+
   void launch(String appId);
   void activate(String appId);
   void quit(String appId);
+
+  /// Open a new window for [appId] (in-process apps such as Finder use this
+  /// to create windows) and return its id.
+  int openWindow(String appId, {String? title, Rect? rect});
+  void setWindowTitle(int windowId, String title);
+
+  /// Clicking the empty desktop: Finder becomes the focused app without
+  /// raising any window.
+  void focusDesktop();
+
   void focusWindow(int windowId);
   void minimizeWindow(int windowId);
   void restoreWindow(int windowId);
@@ -124,10 +190,10 @@ abstract class ShellController extends ChangeNotifier {
   Size get screenSize;
   Rect get workArea;
 
-  /// Topmost visible fullscreen window, if any.
+  /// Topmost visible window of the current Space if it is fullscreen.
   ShellWindow? get fullscreenWindow {
     for (final w in windows.reversed) {
-      if (w.minimized) continue;
+      if (w.minimized || w.space != currentSpace) continue;
       return w.fullscreen ? w : null;
     }
     return null;
@@ -138,12 +204,22 @@ abstract class ShellController extends ChangeNotifier {
   /// Move a pinned app to [toIndex] within [pinnedAppIds] (Dock drag reorder).
   void movePinned(String appId, int toIndex);
   void performMenuAction(String appId, String actionId);
-  void requestExpose(String appId);
-  void dismissExpose();
+
+  // ── in-process apps ──────────────────────────────────────────────────────
+
+  final Map<String, InProcessMenuHandler> _inProcess = {};
+
+  /// Apps drawn by the shell itself (Finder) handle their own menu actions.
+  void registerMenuHandler(String appId, InProcessMenuHandler handler) => _inProcess[appId] = handler;
+  void unregisterMenuHandler(String appId) => _inProcess.remove(appId);
+
+  /// Backends call this first from [performMenuAction].
+  @protected
+  bool dispatchToInProcessApp(String appId, String actionId) => _inProcess[appId]?.call(actionId) ?? false;
 
   /// What clicking an app icon in the Dock does:
   /// not running → launch (bounce); running in background → activate;
-  /// already focused → restore a minimized window, else Exposé.
+  /// already focused → restore a minimized window, else App Exposé.
   void dockActivate(String appId) {
     final state = runningApps[appId];
     if (state == null) {

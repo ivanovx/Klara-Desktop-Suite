@@ -56,12 +56,20 @@ class Dock extends StatefulWidget {
     this.metrics = const DockMetrics(),
     this.folders = const [DockFolder(id: 'downloads', name: 'Downloads', iconName: 'folder-download')],
     this.onOpenFolder,
+    this.onOpenTrash,
+    this.onShowAppInFinder,
   });
 
   final ShellController controller;
   final DockMetrics metrics;
   final List<DockFolder> folders;
   final ValueChanged<DockFolder>? onOpenFolder;
+
+  /// Clicking Trash (default: just activate Finder).
+  final VoidCallback? onOpenTrash;
+
+  /// "Show in Finder" on an app icon (default: just activate Finder).
+  final ValueChanged<AppEntry>? onShowAppInFinder;
 
   /// Vertical room the Dock needs (bar + magnified icons + label).
   static double heightFor(DockMetrics m) => m.bottomMargin + m.padding + m.maxIconSize + 52;
@@ -211,7 +219,8 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
         widget.onOpenFolder?.call(item.folder!);
         if (widget.onOpenFolder == null) c.activate(finderAppId);
       case DockSlotKind.trash:
-        c.activate(finderAppId);
+        widget.onOpenTrash?.call();
+        if (widget.onOpenTrash == null) c.activate(finderAppId);
       case DockSlotKind.separator:
         break;
     }
@@ -281,6 +290,10 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
         c.restoreWindow(item.window!.id);
       case (DockSlotKind.minimized, 'close'):
         c.closeWindow(item.window!.id);
+      case (DockSlotKind.app, 'show_in_finder') when widget.onShowAppInFinder != null:
+        widget.onShowAppInFinder!(item.app!);
+      case (DockSlotKind.folder, 'show_in_finder'):
+        _onTap(item);
       case (_, 'show_in_finder'):
         c.activate(finderAppId);
       case (_, 'open'):

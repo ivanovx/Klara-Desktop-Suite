@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_ui/klara_ui.dart';
 
+import 'expose_layout.dart';
 import 'genie.dart';
 import 'sim_window.dart';
 
@@ -32,6 +34,10 @@ class _Tracked {
   Rect fromRect = Rect.zero;
 
   ui.Image? snapshot;
+
+  /// Whether a client body may show the real client right now (no
+  /// transform, fully shown, settled): see `ClientSurface`.
+  final ValueNotifier<bool> live = ValueNotifier(false);
   _Phase phase = _Phase.normal;
 
   /// Dock tile rect captured when a restore starts: the thumbnail leaves the
@@ -44,6 +50,7 @@ class _Tracked {
     appear.dispose();
     genie.dispose();
     geometry.dispose();
+    live.dispose();
     snapshot?.dispose();
   }
 }
@@ -56,11 +63,34 @@ class _Tracked {
 /// * minimized false→true → snapshot, then Genie into the Dock tile;
 /// * minimized true→false → reverse Genie out of the tile;
 /// * zoom / fullscreen change → spring between the old and new rect;
-/// * any other rect change (drag, resize) → follows 1:1.
+/// * any other rect change (drag, resize) → follows 1:1;
+/// * current Space change → all windows slide sideways together;
+/// * Exposé / Mission Control → windows spring into a non-overlapping
+///   grid (scaled, not re-laid out) and back.
 class WindowLayer extends StatefulWidget {
-  const WindowLayer({super.key, required this.shell});
+  const WindowLayer({
+    super.key,
+    required this.shell,
+    this.contents = const {},
+    this.exposeInsets = _defaultInsets,
+    this.clientBody,
+  });
 
   final ShellController shell;
+
+  /// Bodies of in-process apps (Finder), by app id.
+  final Map<String, WindowContentBuilder> contents;
+
+  /// Area left free around the Exposé grid; `missionControl` is true when
+  /// the Spaces bar is shown on top.
+  final EdgeInsets Function(bool missionControl) exposeInsets;
+
+  /// Body of a window that shows a Wayland client (below the standard title
+  /// bar), or null for other windows. [live] says when the client itself may
+  /// be shown instead of a placeholder.
+  final Widget? Function(ShellWindow window, ValueListenable<bool> live)? clientBody;
+
+  static EdgeInsets _defaultInsets(bool missionControl) => const EdgeInsets.all(48);
 
   @override
   State<WindowLayer> createState() => _WindowLayerState();
@@ -73,6 +103,18 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
   List<int> _order = [];
 
   ShellAnchors? _anchors;
+
+  /// Current Space as a continuous value (springs between integers).
+  late final AnimationController _space =
+      AnimationController.unbounded(vsync: this, value: widget.shell.currentSpace.toDouble());
+
+  /// 0 = normal, 1 = spread out by Exposé.
+  late final AnimationController _expose = AnimationController.unbounded(vsync: this);
+
+  /// Windows taking part in the current (or just dismissed) Exposé.
+  Set<int> _exposeIds = const {};
+  bool _missionControl = false;
+  int? _exposeHover;
 
   @override
   void initState() {
@@ -102,8 +144,44 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
     for (final t in _tracked.values) {
       t.dispose();
     }
+    _space.dispose();
+    _expose.dispose();
     super.dispose();
   }
+
+  void _syncSpacesAndExpose() {
+    final shell = widget.shell;
+    final space = shell.currentSpace.toDouble();
+    if (_space.value != space && (!_space.isAnimating || _spaceTarget != space)) {
+      _spaceTarget = space;
+      KlaraMotion.springTo(_space, space, spring: _spaceSpring);
+    }
+    if (shell.exposeActive) {
+      final app = shell.exposedAppId;
+      _missionControl = app == null;
+      _exposeIds = {
+        for (final w in shell.windows)
+          if (w.space == shell.currentSpace && !w.minimized && (app == null || w.appId == app)) w.id,
+      };
+      if (_exposeTarget != 1) {
+        _exposeTarget = 1;
+        KlaraMotion.springTo(_expose, 1, spring: _exposeSpring);
+      }
+    } else if (_exposeTarget != 0) {
+      _exposeTarget = 0;
+      _exposeHover = null;
+      KlaraMotion.springTo(_expose, 0, spring: _exposeSpring).whenCompleteOrCancel(() {
+        if (mounted && !widget.shell.exposeActive && _expose.value.abs() < 0.01) {
+          setState(() => _exposeIds = const {});
+        }
+      });
+    }
+  }
+
+  double _spaceTarget = 0;
+  double _exposeTarget = 0;
+  static final _spaceSpring = SpringDescription.withDampingRatio(mass: 1, stiffness: 260, ratio: 0.92);
+  static final _exposeSpring = SpringDescription.withDampingRatio(mass: 1, stiffness: 300, ratio: 0.82);
 
   void _sync({bool initial = false}) {
     final current = widget.shell.windows;
@@ -162,6 +240,7 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
       }
     }
     _order = next;
+    _syncSpacesAndExpose();
     if (!initial && mounted) setState(() {});
   }
 
@@ -248,71 +327,235 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
     return Rect.fromCenter(center: Offset(size.width / 2, size.height - 40), width: 48, height: 48);
   }
 
+  /// Exposé slots for the participating windows, in local coordinates.
+  Map<int, Rect> _exposeTargets(Size size) {
+    if (_exposeIds.isEmpty) return const {};
+    final ids = [
+      for (final id in _order)
+        if (_exposeIds.contains(id) && _tracked[id] != null && _tracked[id]!.phase == _Phase.normal) id,
+    ];
+    final area = widget.exposeInsets(_missionControl).deflateRect(Offset.zero & size);
+    final slots = exposeLayout([for (final id in ids) _tracked[id]!.window.rect], area);
+    return {for (var i = 0; i < ids.length; i++) ids[i]: slots[i]};
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(builder: (context, constraints) {
       final size = constraints.biggest;
-      final shell = widget.shell;
-      final visible = shell.windows.where((w) => !w.minimized).toList();
-      final topId = visible.isEmpty ? null : visible.last.id;
-
-      final children = <Widget>[];
-      for (final id in _order) {
-        final t = _tracked[id];
-        if (t == null) continue;
-        switch (t.phase) {
-          case _Phase.minimized:
-            continue;
-          case _Phase.minimizing:
-          case _Phase.restoring:
-            final image = t.snapshot!;
-            final from = t.window.rect;
-            children.add(Positioned.fill(
-              key: ValueKey('genie:$id'),
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: GeniePainter(
-                    image: image,
-                    from: from,
-                    to: () => _target(t, size),
-                    progress: t.genie,
-                  ),
-                ),
-              ),
-            ));
-          case _Phase.normal:
-          case _Phase.capturing:
-          case _Phase.closing:
-            final focused = id == topId && shell.focusedAppId == t.window.appId;
-            children.add(AnimatedBuilder(
-              key: ValueKey(id),
-              animation: Listenable.merge([t.appear, t.geometry]),
-              builder: (context, child) {
-                final a = t.appear.value.clamp(0.0, 1.0);
-                return Positioned.fromRect(
-                  rect: t.rect,
-                  child: IgnorePointer(
-                    ignoring: t.phase != _Phase.normal,
-                    child: Opacity(
-                      opacity: a,
-                      child: Transform.scale(scale: 0.94 + 0.06 * a, child: child),
-                    ),
-                  ),
-                );
-              },
-              child: RepaintBoundary(
-                key: t.boundary,
-                child: SimWindow(
-                  window: t.window,
-                  app: shell.appById(t.window.appId),
-                  focused: focused,
-                  shell: shell,
-                ),
-              ),
-            ));
-        }
-      }
-      return Stack(clipBehavior: Clip.none, children: children);
+      return AnimatedBuilder(
+        animation: Listenable.merge([_space, _expose]),
+        builder: (context, _) => _buildLayer(context, size),
+      );
     });
+  }
+
+  Widget _buildLayer(BuildContext context, Size size) {
+    final shell = widget.shell;
+    final visible = shell.spaceWindows.where((w) => !w.minimized).toList();
+    final topId = visible.isEmpty ? null : visible.last.id;
+    final space = _space.value;
+    final e = _expose.value;
+    final exposing = e > 0.001 && _exposeIds.isNotEmpty;
+    final targets = exposing ? _exposeTargets(size) : const <int, Rect>{};
+    final interactive = shell.exposeActive;
+
+    final children = <Widget>[];
+
+    // Mission Control / Exposé backdrop: dims and blurs the desktop; a
+    // click on it dismisses.
+    if (exposing) {
+      final k = e.clamp(0.0, 1.0);
+      children.add(Positioned.fill(
+        key: const ValueKey('expose-scrim'),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: interactive ? shell.dismissExpose : null,
+          child: ClipRect(
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 14 * k, sigmaY: 14 * k),
+              child: ColoredBox(color: const Color(0xFF000000).withValues(alpha: 0.28 * k)),
+            ),
+          ),
+        ),
+      ));
+    }
+
+    for (final id in _order) {
+      final t = _tracked[id];
+      if (t == null) continue;
+      // Windows of other Spaces exist only while sliding past.
+      final dx = (t.window.space - space) * size.width;
+      if (dx.abs() >= size.width) continue;
+      switch (t.phase) {
+        case _Phase.minimized:
+          continue;
+        case _Phase.minimizing:
+        case _Phase.restoring:
+          final image = t.snapshot!;
+          final from = t.window.rect;
+          children.add(Positioned.fill(
+            key: ValueKey('genie:$id'),
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: GeniePainter(
+                  image: image,
+                  from: from,
+                  to: () => _target(t, size),
+                  progress: t.genie,
+                ),
+              ),
+            ),
+          ));
+        case _Phase.normal:
+        case _Phase.capturing:
+        case _Phase.closing:
+          final focused = id == topId && shell.focusedAppId == t.window.appId;
+          final slot = targets[id];
+          final dimOut = exposing && slot == null ? (1 - e).clamp(0.0, 1.0) : 1.0;
+          final content = widget.contents[t.window.appId];
+          children.add(AnimatedBuilder(
+            key: ValueKey(id),
+            animation: Listenable.merge([t.appear, t.geometry]),
+            builder: (context, child) {
+              final a = t.appear.value.clamp(0.0, 1.0);
+              final r = t.rect;
+              t.live.value = t.phase == _Phase.normal &&
+                  a >= 0.999 &&
+                  !t.geometry.isAnimating &&
+                  !exposing &&
+                  dx == 0 &&
+                  dimOut >= 1;
+              // Exactly 1 when settled: an identity transform adds no layer,
+              // so a client body lines up pixel-exactly with its client.
+              Widget w = Transform.scale(scale: a >= 0.999 ? 1.0 : 0.94 + 0.06 * a, child: child);
+              if (slot != null && r.width > 0) {
+                // Exposé: move and scale the finished window as a picture;
+                // its client is not asked to re-layout.
+                final l = Rect.lerp(r, slot, e)!;
+                final k = l.width / r.width;
+                w = Transform(
+                  transform: Matrix4.translationValues(l.left - r.left, l.top - r.top, 0)
+                    ..multiply(Matrix4.diagonal3Values(k, k, 1)),
+                  child: w,
+                );
+              }
+              return Positioned.fromRect(
+                rect: r.shift(Offset(dx, 0)),
+                child: IgnorePointer(
+                  ignoring: t.phase != _Phase.normal || exposing,
+                  child: Opacity(opacity: (a * dimOut).clamp(0.0, 1.0), child: w),
+                ),
+              );
+            },
+            child: RepaintBoundary(
+              key: t.boundary,
+              child: SimWindow(
+                window: t.window,
+                app: shell.appById(t.window.appId),
+                focused: focused,
+                shell: shell,
+                content: content,
+                body: widget.clientBody?.call(t.window, t.live),
+              ),
+            ),
+          ));
+      }
+    }
+
+    // Exposé hit targets: hover highlight + title, click to pick, drag
+    // onto a Space in Mission Control.
+    if (exposing) {
+      for (final entry in targets.entries) {
+        final t = _tracked[entry.key]!;
+        final r = Rect.lerp(t.rect, entry.value, e)!;
+        children.add(Positioned.fromRect(
+          key: ValueKey('expose:${entry.key}'),
+          rect: r,
+          child: _ExposeTile(
+            window: t.window,
+            interactive: interactive,
+            hovered: _exposeHover == entry.key,
+            progress: e.clamp(0.0, 1.0),
+            onHover: (h) => setState(() => _exposeHover = h ? entry.key : (_exposeHover == entry.key ? null : _exposeHover)),
+            onPick: () => shell.focusWindow(entry.key),
+          ),
+        ));
+      }
+    }
+    return Stack(clipBehavior: Clip.none, children: children);
+  }
+}
+
+/// Invisible box over a window in Exposé: highlight ring and title on
+/// hover, click to choose, draggable onto a Space thumbnail.
+class _ExposeTile extends StatelessWidget {
+  const _ExposeTile({
+    required this.window,
+    required this.interactive,
+    required this.hovered,
+    required this.progress,
+    required this.onHover,
+    required this.onPick,
+  });
+
+  final ShellWindow window;
+  final bool interactive;
+  final bool hovered;
+  final double progress;
+  final ValueChanged<bool> onHover;
+  final VoidCallback onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final ring = Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: hovered ? KlaraTokens.accent : const Color(0x00000000),
+          width: 3,
+        ),
+      ),
+    );
+    final title = Positioned(
+      left: -40,
+      right: -40,
+      bottom: -34,
+      child: Center(
+        child: AnimatedOpacity(
+          opacity: hovered ? 1 : 0,
+          duration: KlaraTokens.fast,
+          child: GlassSurface(
+            borderRadius: BorderRadius.circular(9),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: Text(
+              window.title,
+              overflow: TextOverflow.ellipsis,
+              style: KlaraTokens.text.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      ),
+    );
+    final body = Stack(clipBehavior: Clip.none, children: [Positioned.fill(child: ring), title]);
+    if (!interactive) return IgnorePointer(child: body);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => onHover(true),
+      onExit: (_) => onHover(false),
+      child: Draggable<int>(
+        data: window.id,
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: Opacity(
+          opacity: 0.85,
+          child: GlassSurface(
+            borderRadius: BorderRadius.circular(10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Text(window.title, style: KlaraTokens.text.copyWith(fontWeight: FontWeight.w600)),
+          ),
+        ),
+        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onPick, child: body),
+      ),
+    );
   }
 }

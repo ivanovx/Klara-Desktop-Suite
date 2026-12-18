@@ -1,22 +1,28 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_dock/klara_dock.dart';
+import 'package:klara_finder/klara_finder.dart';
 import 'package:klara_pane/klara_pane.dart';
 import 'package:klara_ui/klara_ui.dart';
+import 'package:klara_wayland/klara_wayland.dart';
 
-import 'expose.dart';
+import 'sim_window.dart';
+import 'spaces_bar.dart';
 import 'wallpaper.dart';
 import 'window_layer.dart';
 
 /// The whole desktop as one Flutter tree, bottom to top:
-/// wallpaper → (widgets, later) → windows → Exposé → Pane → Dock.
+/// wallpaper → desktop icons → (widgets, later) → windows (with Spaces and
+/// Exposé) → Quick Look → Spaces bar → Pane → Dock.
 ///
 /// When the top window is fullscreen, Pane and Dock slide away and come
 /// back while the pointer touches the top / bottom screen edge.
 class Desktop extends StatefulWidget {
-  const Desktop({super.key, required this.shell, required this.onSystemAction});
+  const Desktop({super.key, required this.shell, required this.finder, required this.onSystemAction});
 
   final ShellController shell;
+  final FinderService finder;
   final ValueChanged<String> onSystemAction;
 
   @override
@@ -48,9 +54,36 @@ class _DesktopState extends State<Desktop> {
     });
   }
 
+  late final Map<String, WindowContentBuilder> _contents = {
+    finderAppId: (context, window, focused) => FinderView(service: widget.finder, window: window, focused: focused),
+  };
+
+  /// On Klara: the hole through which a Wayland client shows.
+  Widget? _clientBody(ShellWindow window, ValueListenable<bool> live) {
+    final shell = widget.shell;
+    if (shell is! WaylandShell) return null;
+    final id = shell.clientIdOf(window.id);
+    if (id == null) return null;
+    return ClientSurface(clientId: id, layout: shell.layout, live: live);
+  }
+
+  static EdgeInsets _exposeInsets(bool missionControl) => EdgeInsets.fromLTRB(
+        56,
+        KlaraTokens.paneHeight + (missionControl ? SpacesBar.thumbHeight + 64 : 36),
+        56,
+        Dock.reservedHeight(const DockMetrics()) + 40,
+      );
+
+  void _openFolder(DockFolder f) => widget.finder.openPlace(switch (f.id) {
+        'downloads' => Place.downloads,
+        'documents' => Place.documents,
+        _ => Place.home,
+      });
+
   @override
   Widget build(BuildContext context) {
     final shell = widget.shell;
+    final finder = widget.finder;
     return ShellAnchorsScope(
       anchors: _anchors,
       child: LayoutBuilder(builder: (context, constraints) {
@@ -64,8 +97,38 @@ class _DesktopState extends State<Desktop> {
             return Stack(
               children: [
                 const Positioned.fill(child: KlaraWallpaper()),
-                Positioned.fill(child: WindowLayer(shell: shell)),
-                if (shell.exposedAppId != null) Positioned.fill(child: ExposeOverlay(shell: shell)),
+                Positioned.fill(
+                  child: DesktopIcons(
+                    service: finder,
+                    padding: EdgeInsets.only(
+                      top: KlaraTokens.paneHeight + 6,
+                      bottom: Dock.reservedHeight(const DockMetrics()) + 4,
+                    ),
+                  ),
+                ),
+                Positioned.fill(
+                  child: WindowLayer(
+                    shell: shell,
+                    contents: _contents,
+                    exposeInsets: _exposeInsets,
+                    clientBody: _clientBody,
+                  ),
+                ),
+                Positioned.fill(child: QuickLookOverlay(service: finder)),
+                Positioned(
+                  top: KlaraTokens.paneHeight + 18,
+                  left: 0,
+                  right: 0,
+                  child: _Slide(
+                    visible: shell.exposeActive && shell.exposedAppId == null,
+                    hiddenOffset: const Offset(0, -1.6),
+                    child: AnimatedOpacity(
+                      opacity: shell.exposeActive && shell.exposedAppId == null ? 1 : 0,
+                      duration: KlaraTokens.medium,
+                      child: SpacesBar(shell: shell),
+                    ),
+                  ),
+                ),
 
                 // Edge triggers while fullscreen.
                 if (fullscreen) ...[
@@ -126,7 +189,12 @@ class _DesktopState extends State<Desktop> {
                       onExit: (_) {
                         if (_revealDock) setState(() => _revealDock = false);
                       },
-                      child: Dock(controller: shell),
+                      child: Dock(
+                        controller: shell,
+                        onOpenFolder: _openFolder,
+                        onOpenTrash: () => finder.openPlace(Place.trash),
+                        onShowAppInFinder: (_) => finder.openPlace(Place.applications),
+                      ),
                     ),
                   ),
                 ),

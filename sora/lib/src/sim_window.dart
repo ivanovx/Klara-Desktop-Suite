@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_ui/klara_ui.dart';
@@ -6,39 +5,52 @@ import 'package:klara_ui/klara_ui.dart';
 /// Stand-in window chrome so focus, menus, resize, zoom and fullscreen can be
 /// exercised. On Klara the body becomes the client's surface texture and the
 /// chrome stays server-side (or is dropped for CSD clients).
+/// Body of a window drawn by the shell itself (Finder). It draws its own
+/// title bar / toolbar with [TrafficLights] and [WindowDragArea].
+typedef WindowContentBuilder = Widget Function(BuildContext context, ShellWindow window, bool focused);
+
 class SimWindow extends StatelessWidget {
-  const SimWindow({super.key, required this.window, required this.app, required this.focused, required this.shell});
+  const SimWindow({
+    super.key,
+    required this.window,
+    required this.app,
+    required this.focused,
+    required this.shell,
+    this.content,
+    this.body,
+  });
 
   final ShellWindow window;
   final AppEntry? app;
   final bool focused;
   final ShellController shell;
+  final WindowContentBuilder? content;
+
+  /// Replaces the placeholder body below the standard title bar (a client
+  /// surface on Klara).
+  final Widget? body;
 
   static const radius = 16.0;
   static const minSize = Size(380, 260);
 
   @override
   Widget build(BuildContext context) {
-    final isFinder = window.appId == finderAppId;
     final fs = window.fullscreen;
     final r = fs ? 0.0 : radius;
 
-    Widget titleBar = GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onPanUpdate: (d) => shell.moveWindow(window.id, d.delta),
-      onDoubleTap: () => shell.toggleZoom(window.id),
+    final titleBar = WindowDragArea(
+      shell: shell,
+      window: window,
       child: Container(
         height: 52,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         alignment: Alignment.centerLeft,
         child: Row(
           children: [
-            if (!isFinder) ...[
-              TrafficLights(focused: focused, shell: shell, window: window),
-              const SizedBox(width: 18),
-            ],
+            TrafficLights(focused: focused, shell: shell, window: window),
+            const SizedBox(width: 18),
             Text(
-              isFinder ? 'Recents' : window.title,
+              window.title,
               style: KlaraTokens.text.copyWith(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
@@ -50,22 +62,15 @@ class SimWindow extends StatelessWidget {
       ),
     );
 
-    final body = Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (isFinder) _Sidebar(focused: focused, shell: shell, window: window),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              titleBar,
-              Container(height: 1, color: const Color(0x14000000)),
-              Expanded(child: _Body(app: app, isFinder: isFinder, window: window)),
-            ],
-          ),
-        ),
-      ],
-    );
+    final inner = content?.call(context, window, focused) ??
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            titleBar,
+            Container(height: 1, color: const Color(0x14000000)),
+            Expanded(child: body ?? _Body(app: app, window: window)),
+          ],
+        );
 
     final framed = Listener(
       onPointerDown: (_) => shell.focusWindow(window.id),
@@ -84,7 +89,7 @@ class SimWindow extends StatelessWidget {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(r),
-          child: ColoredBox(color: const Color(0xFFFBFBFD), child: body),
+          child: ColoredBox(color: const Color(0xFFFBFBFD), child: inner),
         ),
       ),
     );
@@ -168,6 +173,9 @@ class _GripState extends State<_Grip> {
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
+      // Alpha 1/255: invisible, but not a "hole", so over a client the
+      // compositor still gives the grip to the shell.
+      child: const ColoredBox(color: Color(0x01000000)),
       onPanStart: (_) {
         _start = widget.window.rect;
         _total = Offset.zero;
@@ -187,134 +195,10 @@ class _GripState extends State<_Grip> {
   }
 }
 
-class TrafficLights extends StatefulWidget {
-  const TrafficLights({super.key, required this.focused, required this.shell, required this.window});
-
-  final bool focused;
-  final ShellController shell;
-  final ShellWindow window;
-
-  @override
-  State<TrafficLights> createState() => _TrafficLightsState();
-}
-
-class _TrafficLightsState extends State<TrafficLights> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    const grey = Color(0xFFD0D0D4);
-    final active = widget.focused || _hover;
-    Widget dot(Color c, String glyph, VoidCallback onTap) => GestureDetector(
-          onTap: onTap,
-          child: Container(
-            width: 13,
-            height: 13,
-            margin: const EdgeInsets.only(right: 8),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: active ? c : grey,
-              shape: BoxShape.circle,
-              border: Border.all(color: const Color(0x1F000000), width: 0.5),
-            ),
-            child: _hover
-                ? Text(
-                    glyph,
-                    style: const TextStyle(fontSize: 9, height: 1, color: Color(0x99000000), fontWeight: FontWeight.w700),
-                  )
-                : null,
-          ),
-        );
-    final w = widget.window;
-    final s = widget.shell;
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          dot(const Color(0xFFFF5F57), '×', () => s.closeWindow(w.id)),
-          dot(const Color(0xFFFEBC2E), '–', () => s.minimizeWindow(w.id)),
-          // Green: fullscreen; with ⌥ (Alt) held: zoom — as on macOS.
-          dot(const Color(0xFF28C840), w.fullscreen ? '↙' : '↗', () {
-            final alt = HardwareKeyboard.instance.isAltPressed;
-            alt ? s.toggleZoom(w.id) : s.toggleFullscreen(w.id);
-          }),
-        ],
-      ),
-    );
-  }
-}
-
-class _Sidebar extends StatelessWidget {
-  const _Sidebar({required this.focused, required this.shell, required this.window});
-
-  final bool focused;
-  final ShellController shell;
-  final ShellWindow window;
-
-  @override
-  Widget build(BuildContext context) {
-    final head = KlaraTokens.text.copyWith(fontSize: 11, fontWeight: FontWeight.w600, color: const Color(0x66000000));
-    final item = KlaraTokens.text.copyWith(fontSize: 13, color: const Color(0xD9000000));
-    Widget row(String label, String icon, {bool selected = false}) => Container(
-          height: 28,
-          margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            color: selected ? const Color(0x14000000) : null,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Row(children: [
-            AppIcon(iconName: icon, size: 16),
-            const SizedBox(width: 8),
-            Flexible(child: Text(label, style: item, overflow: TextOverflow.ellipsis)),
-          ]),
-        );
-    return Padding(
-      padding: const EdgeInsets.all(8),
-      child: GlassSurface(
-        borderRadius: BorderRadius.circular(SimWindow.radius - 8),
-        elevation: 0,
-        tint: const Color(0xFFE9E9EE),
-        child: SizedBox(
-          width: 180,
-          child: ClipRect(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onPanUpdate: (d) => shell.moveWindow(window.id, d.delta),
-                  onDoubleTap: () => shell.toggleZoom(window.id),
-                  child: Container(
-                    height: 40,
-                    padding: const EdgeInsets.only(left: 12),
-                    alignment: Alignment.centerLeft,
-                    child: TrafficLights(focused: focused, shell: shell, window: window),
-                  ),
-                ),
-                Padding(padding: const EdgeInsets.fromLTRB(16, 6, 0, 4), child: Text('Favourites', style: head)),
-                row('Recents', 'system-file-manager', selected: true),
-                row('Applications', 'appgrid'),
-                row('Documents', 'libreoffice-writer'),
-                row('Downloads', 'folder-download'),
-                Padding(padding: const EdgeInsets.fromLTRB(16, 12, 0, 4), child: Text('Locations', style: head)),
-                row('Trash', 'user-trash'),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _Body extends StatelessWidget {
-  const _Body({required this.app, required this.isFinder, required this.window});
+  const _Body({required this.app, required this.window});
 
   final AppEntry? app;
-  final bool isFinder;
   final ShellWindow window;
 
   @override
@@ -332,7 +216,7 @@ class _Body extends StatelessWidget {
               if (a != null) AppIcon(iconName: a.iconName, size: 72),
               const SizedBox(height: 12),
               Text(
-                isFinder ? 'Desktop host' : (a?.name ?? ''),
+                a?.name ?? '',
                 style: KlaraTokens.text.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 4),

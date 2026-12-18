@@ -1,0 +1,21 @@
+name: klara_finder
+description: Klara Finder - live desktop icons, file browser windows (Icons / List / Columns / Gallery) and Quick Look.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_svg: ^2.0.10
+  klara_core:
+    path: ../klara_core
+  klara_ui:
+    path: ../klara_ui
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

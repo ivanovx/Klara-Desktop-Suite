@@ -2,21 +2,23 @@
 
 ## Идея
 
-Klara е Wayland композитор, който вгражда Flutter engine. Цялата обвивка
-(Sora) е **едно Flutter дърво**. Прозорците на клиентите влизат в него като
-`Texture`. Затова Dock и Pane не са отделни layer-shell клиенти, а обикновени
+Klara е Wayland композитор (wlroots, C), който вгражда Flutter engine през
+Embedder API. Цялата обвивка (Sora) е **едно Flutter дърво** на целия екран.
+Днес клиентите се виждат през „дупки“ в кадъра на Sora; по-късно ще влязат
+като `Texture`. Затова Dock и Pane не са отделни layer-shell клиенти, а обикновени
 widget-и над слоя с прозорци.
 
 ```
 ┌──────────────────────── Sora (Flutter) ────────────────────────┐
-│  Wallpaper → (Widgets) → Windows → Exposé → Pane → Dock        │
+│  Wallpaper → Desktop icons → Windows (Spaces, Exposé)          │
+│           → Quick Look → Spaces bar → Pane → Dock              │
 │                    ▲                                           │
 │          ShellController (klara_core)                          │
 └────────────────────┼───────────────────────────────────────────┘
-                     │ днес: SimulatedShell (в процеса)
-                     │ утре: WaylandShell (FFI / platform channel)
+                     │ на Windows/Linux: SimulatedShell (в процеса)
+                     │ в Klara: WaylandShell (platform channel klara/shell)
 ┌────────────────────┴───────────────────────────────────────────┐
-│  Klara compositor (wlroots/smithay): xdg_toplevel, input, DRM  │
+│  Klara (klara/, C + wlroots 0.17): xdg-shell, вход, Flutter     │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -24,11 +26,14 @@ widget-и над слоя с прозорци.
 
 | Пакет | Роля |
 |---|---|
-| `packages/klara_core` | Модели (`AppEntry`, `ShellWindow`, менюта) и договорът `ShellController`; `SimulatedShell` за разработка |
+| `packages/klara_core` | Модели (`AppEntry`, `ShellWindow`, менюта), договорът `ShellController`, `SimulatedShell` за разработка; файлове: `FileEntry`, `FileProvider` (`LocalFileProvider`, `MemoryFileProvider` за тестове) |
 | `packages/klara_ui` | Liquid Glass: `GlassSurface`, `GlassSettings` (Reduce Transparency, прозрачност, тъмно стъкло), `GlassMenuPanel`/`showGlassMenu`, `AppIcon` (freedesktop имена → SVG), `KlaraLogo`, токени |
 | `packages/klara_dock` | Dock: `DockLayout` (чиста математика, с тестове), `Dock`, `DockBounce` |
 | `packages/klara_pane` | Pane: менюта, статус икони, часовник |
-| `sora/` | Приложението: тапет, симулирани прозорци, Exposé, сглобяване |
+| `packages/klara_finder` | Finder в процеса на обвивката: `FinderService`, прозорци (Icons / List / Columns / Gallery), живият десктоп, Quick Look |
+| `packages/klara_wayland` | `WaylandShell` (бекенд върху композитора), `ClientSurface` (дупката за клиент), `ClientLayout` (къде са клиентите) |
+| `sora/` | Приложението: тапет, слой с прозорци (Spaces, Exposé), лента със Spaces, сглобяване, глобални клавиши |
+| `klara/` | Композиторът: wlroots + Flutter Embedder API (C, meson) |
 
 ## Dock — поведение
 
@@ -90,6 +95,69 @@ widget-и над слоя с прозорци.
 - **Resize** от ръбовете и ъглите, с минимален размер. Прозорецът не може да
   влезе под Pane.
 
+## Finder
+
+Finder работи в процеса на обвивката, но прозорците му са обикновени
+`ShellWindow` с `appId == 'finder'`. Затова Dock, Exposé, Spaces и Genie ги
+третират като всеки друг прозорец. `FinderService` пази по един
+`FinderWindowState` за всеки прозорец и рисува тялото му през
+`WindowLayer.contents`.
+
+- **Изгледи:** Icons (миниатюри за снимки), List (сортиране по колона),
+  Columns (папките се отварят вдясно; файл показва преглед), Gallery (голям
+  преглед и лента с миниатюри). Превключват се от лентата с инструменти,
+  View менюто или ⌘1–4.
+- **Навигация:** sidebar (Applications, Desktop, Documents, Downloads, Home,
+  Pictures, Music, Videos, Trash), назад/напред, път долу (с клик), Go менюто.
+- **Селекция** като в macOS: клик, ⌘-клик, ⇧-клик, стрелки. Изборът става при
+  натискане, без чакане за двоен клик.
+- **Живият десктоп:** иконите на папката Desktop върху тапета, подредени от
+  горния десен ъгъл. Влачене с прилепване към мрежата, рамка за избор,
+  двоен клик (папка → Finder, файл → Quick Look), десен клик (Clean Up,
+  Show Desktop in Finder). Папките се следят (`watch`) и се обновяват сами.
+- **Quick Look** (Space или ⌘Y): стъклен панел с изображение, началото на
+  текстов файл или голяма икона; ←/→ минават през файловете, Space/Esc затварят.
+- **Само четене:** `LocalFileProvider` не трие, не мести и не преименува.
+  Записът ще дойде с композитора и с инсталирането на AppImage.
+- Dock: Downloads и Trash отварят Finder на съответното място; „Show in
+  Finder“ на приложение отваря Applications.
+
+## Spaces и Exposé
+
+- Всеки `ShellWindow` има `space`. Новите прозорци се отварят в текущия Space.
+  При смяна на Space всички прозорци се плъзгат хоризонтално заедно (spring),
+  а прозорците от други Spaces се рисуват само докато минават през екрана.
+- Активиране на приложение или фокус на прозорец от друг Space превключва
+  към него. Минимизиран прозорец се връща в Space-а, който гледаш.
+- **Exposé** (на приложение: клик върху иконата му в Dock, докато е на фокус,
+  или Ctrl+↓) и **Mission Control** (всички прозорци на Space-а: Ctrl+↑ или F3).
+  `exposeLayout` (`sora/lib/src/expose_layout.dart`, с тестове) избира броя
+  редове, при който прозорците са най-големи, пази пропорциите и реда им и
+  никога не ги уголемява. Прозорците се местят и мащабират като картина
+  (`Transform`), без да им се праща нов размер. Останалите избледняват,
+  фонът се затъмнява и размазва.
+- Посочване: синя рамка и заглавие. Клик: прозорецът идва отпред и Exposé се
+  затваря. Клик върху фона или Esc: затваря.
+- **Лента със Spaces** в Mission Control: миниатюри на всеки Space (клик
+  превключва, × при посочване премахва), бутон „+“. Прозорец, пуснат върху
+  миниатюра, се премества в този Space.
+
+### Клавиши (на машина за разработка)
+
+| Клавиш | Действие |
+|---|---|
+| Ctrl+← / Ctrl+→ | предишен / следващ Space |
+| Ctrl+↑, F3 | Mission Control |
+| Ctrl+↓ | Exposé на текущото приложение |
+| Space, Ctrl+Y | Quick Look |
+| Ctrl+1…4 | изглед Icons / List / Columns / Gallery |
+| Alt+↑ / Alt+↓ | горна папка / отвори |
+| Alt+← / Alt+→, Ctrl+[ / Ctrl+] | назад / напред |
+| Ctrl+N, Ctrl+W, Ctrl+A, Enter | нов прозорец, затвори, избери всичко, отвори |
+
+На Klara ⌘ ще бъде Super; тук Ctrl и Alt го заместват, защото Windows
+прихваща клавиша Win.
+
 ### Какво добавихме в `ShellController`
 
 - `ShellWindow.zoomed`, `fullscreen`, `restoreRect`.
@@ -99,19 +167,105 @@ widget-и над слоя с прозорци.
 - `toggleZoom`, `toggleFullscreen`, `fullscreenWindow`.
 - `setScreen(screen, workArea)`: UI-ят съобщава размера на екрана и
   работната площ.
+- Spaces: `spaceCount`, `currentSpace`, `switchSpace`, `addSpace`,
+  `removeSpace`, `moveWindowToSpace`, `spaceWindows`.
+- Exposé: `exposeActive`, `requestExpose(appId)` (`null` = Mission Control),
+  `dismissExpose`.
+- Приложения в процеса (Finder): `openWindow`, `setWindowTitle`,
+  `focusDesktop`, `registerMenuHandler` — менютата им стигат първо до тях.
 
 Изисквания към бъдещия Wayland бекенд, следващи от това:
 
 1. При затваряне или минимизиране композиторът трябва да пази последния
    buffer на прозореца, докато анимацията свърши.
 2. Миниатюрите в Dock стават текстури от последния buffer.
+3. Exposé мащабира последния buffer; клиентът не получава `configure`.
+4. Spaces са изцяло в обвивката: композиторът само спира кадрите
+   (`frame` callbacks) на прозорците извън екрана.
+
+## Klara — композиторът
+
+`klara/` е wlroots композитор, който пуска Flutter engine (`libflutter_engine.so`
+от Embedder API) със Sora като единствен „клиент“ на целия екран.
+
+**Как се рисува.** Flutter рисува със софтуерния renderer. Всеки кадър се
+копира в `wlr_buffer` и стои в сцената **над** клиентите. Там, където трябва
+да се вижда клиент, Sora рисува напълно прозрачни пиксели (`ClientSurface`,
+`BlendMode.clear`). Композиторът поставя клиента отдолу на същото място.
+Заоблените ъгли, Dock над прозорец и прозорците един над друг излизат
+наготово, защото Sora рисува всичко над клиента.
+
+**Вход.**
+
+- *Мишка:* клиентът получава натискане, ако пикселът на Sora под курсора е
+  с alpha 0 (дупка) или ако е над popup. Иначе натискането отива при Sora.
+  Докато бутонът е натиснат, всичко отива там, където е започнало. Sora
+  винаги получава hover, за да работят ефектите на Dock.
+- *Клавиатура:* отива при клиента, който Sora е посочила с `focus`, иначе
+  при Sora. Клавишите на обвивката (Ctrl+стрелки, F3, Ctrl+Shift+T/D) винаги
+  отиват при Sora. Ctrl+Alt+Backspace спира Klara. Клавишите стигат до Flutter
+  като GTK-съвместими `flutter/keyevent` съобщения.
+
+**Протокол `klara/shell`** (JSON method codec, вижте `klara/src/shell.c`):
+
+| Посока | Методи |
+|---|---|
+| Klara → Sora | `map {id, appId, title, width, height, pid}`, `unmap`, `title`, `geometry` (клиентът сам смени размера), `activate` (клик в клиент), `requestMaximize/Fullscreen/Minimize` |
+| Sora → Klara | `hello` → размер на екрана, `layout {windows:[{id,x,y,w,h}]}` (отдолу нагоре; клиент извън списъка се скрива), `configure {id,width,height}`, `state {id,maximized,fullscreen}`, `focus {id|null}`, `close`, `quit` |
+
+**WaylandShell** наследява `SimulatedShell`: Finder и приложенията без
+`AppEntry.exec` работят както преди. Клиентът става `ShellWindow` с
+нормалната рамка на Sora (52 px заглавие + 1 px линия) и тяло `ClientSurface`.
+
+- *Размер:* промяна на размера на прозореца (resize, zoom, fullscreen) праща
+  `configure`. Размер, който клиентът избере сам, се приема.
+- *Затваряне:* червеният бутон праща `close` и прозорецът изчезва при `unmap`.
+- *Пускане:* приложение с `exec` се стартира като процес; прозорецът му се
+  познава по pid.
+- *Непознат клиент:* за клиент с непознат `app_id` се създава ново
+  приложение в Dock.
+- *Кога клиентът се вижда:* дупката е „жива“ само когато прозорецът стои
+  неподвижно на екрана. По време на отваряне, Exposé, смяна на Space и
+  пружина на геометрията Sora рисува неутрален фон, а клиентът е скрит.
+
+**Ограничения на тази стъпка:**
+
+- Genie, Exposé и миниатюрите все още не показват съдържанието на клиента.
+  Нужни са external textures.
+- Софтуерен renderer и само един изход.
+- Няма layer-shell, X11 (Xwayland) и scale ≠ 1.
+- Ръбовете за resize над клиент работят, защото Sora рисува там alpha 1/255.
+
+### Сглобяване и пускане (Ubuntu / WSLg)
+
+```sh
+sudo apt install build-essential meson ninja-build pkg-config libwlroots-dev \
+  libwayland-dev wayland-protocols libxkbcommon-dev libpixman-1-dev libdrm-dev
+klara/tools/fetch-engine.sh            # libflutter_engine.so + icudtl.dat за версията на Flutter
+meson setup klara/build klara && ninja -C klara/build && meson test -C klara/build
+(cd sora && flutter build bundle --debug)
+klara/tools/run-nested.sh -s klara/build/klara-demo-client
+```
+
+- *Къде се пуска:* `run-nested.sh` пуска Klara като прозорец в текущата
+  Wayland/X11 сесия (в WSLg: прозорец на Windows).
+- *Променливи за Sora:* `KLARA_COMPOSITOR=1` избира `WaylandShell`;
+  `KLARA_DEMO_CLIENT` добавя „Demo“ в Dock; `KLARA_TERMINAL` (по
+  подразбиране `foot`) е командата на Skal.
+- *Debug лог:* `KLARA_DEBUG=1`.
+
+## Отложено за по-късен етап
+
+Widgets и оркестрацията на AppImage (инсталиране с drag-and-drop, Pod) ще се
+направят заедно, след основния десктоп. Това е отклонение от
+`specs/Phase-1.md`, където двете са част от MVP.
 
 ## Следващи стъпки
 
 1. Да се показват етикетите на работещите приложения в Control Center и в
    истински System Settings (вместо dev клавишите Ctrl+Shift+T/D).
-2. Анимирано подреждане на прозорците в Exposé и Spaces.
+2. Запис във Finder (нова папка, преименуване, кош) заедно с AppImage.
 3. Impeller fragment shader за Liquid Glass върху кеширан тапет (вместо
    `BackdropFilter`).
-4. `WaylandShell`: имплементация на `ShellController` върху композитора;
-   миниатюрите в Dock стават текстури.
+4. Klara: external textures (клиентите в Genie, Exposé и миниатюрите),
+   Impeller/GL renderer, DRM backend за истински екран, layer-shell, Xwayland.
