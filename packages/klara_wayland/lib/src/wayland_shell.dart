@@ -43,7 +43,7 @@ class _Client {
 /// which of them the shell paints itself ([ClientLayout]), which size to use (`configure`), their state and which
 /// one has keyboard focus.
 ///
-/// Protocol: see `klara/src/shell.c` (channel `klara/shell`, JSON method codec).
+/// Protocol: see `klara/src/shell.cc` (channel `klara/shell`, JSON method codec).
 class WaylandShell extends SimulatedShell {
   WaylandShell({
     required super.catalog,
@@ -85,7 +85,7 @@ class WaylandShell extends SimulatedShell {
 
 
   /// What the clients look like, for where the shell draws them itself.
-  final ClientPictures pictures = ClientPictures();
+  late final ClientPictures pictures = ClientPictures(onRemoved: (id) => _invoke('forget', {'id': id}));
 
   /// Reports client rects to the compositor after each frame.
   late final ClientLayout layout;

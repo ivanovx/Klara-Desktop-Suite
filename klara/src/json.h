@@ -1,34 +1,63 @@
-// Minimal JSON for the Flutter JSON codecs (klara/shell, flutter/keyevent,
-// flutter/platform …). Parses into a small tree; writes with jbuf_*.
+// JSON for the Flutter JSON codecs (klara/shell, flutter/keyevent,
+// flutter/platform …).
 #pragma once
 
-#include <stdbool.h>
-#include <stddef.h>
+#include <concepts>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
 
-enum json_type { JSON_NULL, JSON_BOOL, JSON_NUMBER, JSON_STRING, JSON_ARRAY, JSON_OBJECT };
+namespace klara {
 
-struct json {
-	enum json_type type;
-	bool boolean;
-	double number;
-	char *string;         // JSON_STRING value
-	char *key;            // member name when inside an object
-	struct json *child;   // first element / member
-	struct json *next;    // next sibling
+// A parsed value. Reading something that is not there, or is something else,
+// gives null or the fallback, so calls need no checks in between.
+class Json {
+ public:
+	using Array = std::vector<Json>;
+	using Object = std::vector<std::pair<std::string, Json>>;
+
+	Json() = default;
+	static std::optional<Json> parse(std::string_view text);
+
+	bool is_null() const { return std::holds_alternative<std::monostate>(value_); }
+	std::optional<bool> boolean() const;
+	double number(double fallback = 0) const;
+	int integer(int fallback = 0) const; // what does not fit becomes the nearest
+	uint32_t id() const;                 // 0 if it is none
+	const std::string *string() const;   // null if it is none
+	std::string text(std::string_view fallback = {}) const;
+	const Array &items() const;                      // empty if not an array
+	const Json &operator[](std::string_view key) const; // a member of an object
+
+ private:
+	friend class JsonParser;
+	std::variant<std::monostate, bool, double, std::string, Array, Object> value_;
 };
 
-struct json *json_parse(const char *text, size_t len);
-void json_free(struct json *j);
-const struct json *json_get(const struct json *obj, const char *key);
-double json_num(const struct json *j, double fallback);
-const char *json_str(const struct json *j); // NULL if not a string
-bool json_is_null(const struct json *j);
+// Appends `text` in quotes, escaped.
+void json_quote(std::string &out, std::string_view text);
 
-// Growable output buffer.
-struct jbuf {
-	char *data;
-	size_t len, cap;
+// Writes an object: JsonObject().add("id", 3).add("title", "…").text()
+class JsonObject {
+ public:
+	JsonObject &add(std::string_view key, std::same_as<bool> auto v) { return raw(key, v ? "true" : "false"); }
+	template <std::integral T>
+		requires(!std::same_as<T, bool>)
+	JsonObject &add(std::string_view key, T v) {
+		return raw(key, std::to_string(v));
+	}
+	JsonObject &add(std::string_view key, double v);
+	JsonObject &add(std::string_view key, std::string_view v);
+	JsonObject &add(std::string_view key, const char *v) { return add(key, std::string_view(v ? v : "")); }
+	JsonObject &raw(std::string_view key, std::string_view json); // is JSON already
+	std::string text() const { return out_ + "}"; }
+
+ private:
+	std::string out_ = "{";
 };
-void jbuf_append(struct jbuf *b, const char *s);
-void jbuf_printf(struct jbuf *b, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-void jbuf_string(struct jbuf *b, const char *s); // quoted + escaped
+
+} // namespace klara

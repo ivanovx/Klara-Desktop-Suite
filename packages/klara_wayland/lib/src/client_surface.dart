@@ -28,7 +28,7 @@ class ClientLayout {
     SchedulerBinding.instance.addPersistentFrameCallback(_afterFrame);
   }
 
-  /// Receives the arguments of the `layout` call (see `klara/src/shell.c`).
+  /// Receives the arguments of the `layout` call (see `klara/src/shell.cc`).
   final void Function(Map<String, Object?> layout) onLayout;
 
   /// Stacking rank of a client id (higher is on top).
@@ -79,6 +79,7 @@ class ClientLayout {
 
   /// A new client: its first picture comes without asking.
   void clientMapped(int id) {
+    _gone.remove(id);
     _draw = {..._draw, id: false};
     _asked[id] = 0;
   }
@@ -473,39 +474,48 @@ class RenderClientSurface extends RenderBox {
   void paint(PaintingContext context, Offset offset) {
     final rect = offset & size;
     final canvas = context.canvas;
-    final image = _picture?.image;
+    final picture = _picture;
     if (isHole) {
       canvas.drawRect(rect, Paint()..blendMode = BlendMode.clear);
-      if (image == null || _corners.isEmpty) return;
-      final scale = _picture!.scale;
+      if (picture == null || picture.isEmpty) return;
       for (final c in _corners) {
-        canvas.drawImageRect(
-          image,
-          Rect.fromLTWH(c.left * scale, c.top * scale, c.width * scale, c.height * scale),
-          c.shift(offset),
-          Paint(),
-        );
+        _paintPicture(context, picture, offset & picture.pixels / picture.scale, clip: c.shift(offset));
       }
       return;
     }
     canvas.drawRect(rect, Paint()..color = _placeholder);
-    if (image == null) return;
-    final own = Size(image.width / _picture!.scale, image.height / _picture!.scale);
+    if (picture == null || picture.isEmpty) return;
+    final own = picture.pixels / picture.scale;
     // Pulled to another size the client follows a little later. At rest it
     // keeps its own, as in a hole; in an animation it stretches along.
     final fits = (own.width - size.width).abs() < 1 && (own.height - size.height).abs() < 1;
-    final to = live || fits ? offset & own : rect;
-    if (live && !fits) {
+    _paintPicture(
+      context,
+      picture,
+      live || fits ? offset & own : rect,
+      clip: live && !fits ? rect : null,
+      filterQuality: live ? FilterQuality.none : FilterQuality.medium,
+    );
+  }
+
+  void _paintPicture(PaintingContext context, ClientPicture picture, Rect to, {Rect? clip, FilterQuality filterQuality = FilterQuality.none}) {
+    if (picture.isTexture) {
+      // Its content changes without a new frame from here.
+      final texture = TextureLayer(rect: to, textureId: _clientId, filterQuality: filterQuality);
+      if (clip == null) {
+        context.addLayer(texture);
+      } else {
+        context.pushLayer(ClipRectLayer(clipRect: clip), (context, _) => context.addLayer(texture), Offset.zero);
+      }
+      return;
+    }
+    final canvas = context.canvas;
+    if (clip != null) {
       canvas
         ..save()
-        ..clipRect(rect);
+        ..clipRect(clip);
     }
-    canvas.drawImageRect(
-      image,
-      Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
-      to,
-      Paint()..filterQuality = live ? FilterQuality.none : FilterQuality.medium,
-    );
-    if (live && !fits) canvas.restore();
+    canvas.drawImageRect(picture.image!, Offset.zero & picture.pixels, to, Paint()..filterQuality = filterQuality);
+    if (clip != null) canvas.restore();
   }
 }

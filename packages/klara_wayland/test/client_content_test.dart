@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,7 @@ void main() {
   late List<GlassOnScreen> glass;
   late Map<int, int> rank;
   late List<Rect> above;
+  late List<int> removed;
   var pointer = true;
 
   void setUpLayout(WidgetTester tester) {
@@ -23,7 +25,8 @@ void main() {
     rank = {1: 0, 2: 1};
     above = [];
     pointer = true;
-    pictures = ClientPictures();
+    removed = [];
+    pictures = ClientPictures(onRemoved: removed.add);
     layout = ClientLayout(
       onLayout: sent.add,
       order: (id) => rank[id] ?? -1,
@@ -51,6 +54,17 @@ void main() {
       unawaited(tester.binding.defaultBinaryMessenger.handlePlatformMessage(ClientPictures.channel, m, null));
       await pictures.of(id).reach(serial);
     });
+    await tester.pump();
+    await tester.pump();
+  }
+
+  /// The same with a GPU: only a header, the content is in the texture.
+  Future<void> texture(WidgetTester tester, int id, {required int serial, int w = 200, int h = 100}) async {
+    final m = ByteData(32);
+    for (final (i, v) in [id, serial, w, h, 1, 1].indexed) {
+      m.setUint32(i * 4, v, Endian.host);
+    }
+    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(ClientPictures.channel, m, null);
     await tester.pump();
     await tester.pump();
   }
@@ -153,7 +167,8 @@ void main() {
       surface(tester, 1),
       paints
         ..rect()
-        ..drawImageRect(source: const Rect.fromLTWH(100, 50, 17, 17), destination: const Rect.fromLTWH(100, 50, 17, 17)),
+        ..clipRect(rect: const Rect.fromLTWH(100, 50, 17, 17))
+        ..drawImageRect(source: const Rect.fromLTWH(0, 0, 200, 100), destination: const Rect.fromLTWH(0, 0, 200, 100)),
     );
     expect(surface(tester, 2), isNot(paints..drawImageRect()));
   });
@@ -204,5 +219,46 @@ void main() {
       await tester.binding.defaultBinaryMessenger.handlePlatformMessage(ClientPictures.channel, m, null);
     }
     expect(tester.takeException(), isNull);
+  });
+
+  List<TextureLayer> textures(WidgetTester tester) => tester.layers.whereType<TextureLayer>().toList();
+
+  testWidgets('with a GPU a window in motion is the texture of its client', (tester) async {
+    setUpLayout(tester);
+    await show(tester, [client(7, const Rect.fromLTWH(10, 20, 200, 100), moving)]);
+    expect(textures(tester), isEmpty);
+    await texture(tester, 7, serial: sent.last['serial']! as int);
+    final t = textures(tester).single;
+    expect(t.textureId, 7);
+    expect(t.rect.size, const Size(200, 100));
+    expect(pictures.of(7).image, isNull);
+  });
+
+  testWidgets('the texture of a window under glass keeps its own size', (tester) async {
+    setUpLayout(tester);
+    glass = [(rect: const Rect.fromLTWH(0, 80, 400, 60), windowId: null)];
+    await show(tester, [client(1, const Rect.fromLTWH(10, 20, 200, 100), live)]);
+    await texture(tester, 1, serial: sent.last['serial']! as int, w: 180, h: 90);
+    expect(surface(tester, 1).isHole, isFalse);
+    expect(textures(tester).single.rect.size, const Size(180, 90));
+    glass = [];
+    surface(tester, 1).markNeedsPaint();
+    await tester.pump();
+    await tester.pump();
+    expect(textures(tester), isEmpty);
+    expect(pictures.of(1).isEmpty, isTrue);
+  });
+
+  testWidgets('a closed window gives its texture back when it has faded out', (tester) async {
+    setUpLayout(tester);
+    layout.clientMapped(1);
+    await show(tester, [client(1, const Rect.fromLTWH(10, 20, 200, 100), moving)]);
+    await texture(tester, 1, serial: 0);
+    expect(layout.clientUnmapped(1), isTrue);
+    await tester.pump();
+    expect(textures(tester), hasLength(1));
+    expect(removed, isEmpty);
+    await show(tester, []);
+    expect(removed, [1]);
   });
 }

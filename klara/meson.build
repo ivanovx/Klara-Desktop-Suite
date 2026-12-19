@@ -1,18 +1,22 @@
-project('klara', 'c',
+# C only for what wayland-scanner writes.
+project('klara', 'c', 'cpp',
   version: '0.1.0',
-  default_options: ['c_std=c11', 'warning_level=2', 'werror=false'],
+  default_options: ['c_std=c11', 'cpp_std=c++20', 'warning_level=2', 'werror=false'],
 )
 
-add_project_arguments('-DWLR_USE_UNSTABLE', '-Wno-unused-parameter', language: 'c')
+add_project_arguments('-DWLR_USE_UNSTABLE', '-Wno-unused-parameter', language: ['c', 'cpp'])
 
-cc = meson.get_compiler('c')
+cxx = meson.get_compiler('cpp')
 wlroots = dependency('wlroots', version: ['>=0.17', '<0.18'])
 wayland_server = dependency('wayland-server')
 wayland_client = dependency('wayland-client')
 wayland_protos = dependency('wayland-protocols')
 xkbcommon = dependency('xkbcommon')
 pixman = dependency('pixman-1')
-libdrm = dependency('libdrm').partial_dependency(compile_args: true, includes: true)
+libdrm = dependency('libdrm')
+egl = dependency('egl')
+glesv2 = dependency('glesv2')
+gbm = dependency('gbm')
 threads = dependency('threads')
 
 # Prebuilt Flutter embedder engine (tools/fetch-engine.sh).
@@ -35,27 +39,45 @@ xdg_shell_c = custom_target('xdg-shell-protocol.c',
   input: xdg_shell_xml, output: 'xdg-shell-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 
+# Rendering between Flutter and the compositor (bridge/bridge.h).
+bridge = static_library('klara-bridge',
+  'bridge/bridge.cc', 'bridge/frames.cc', 'bridge/gpu.cc', 'bridge/textures.cc', 'bridge/threads.cc',
+  cpp_args: ['-Wno-missing-field-initializers'],
+  override_options: ['cpp_std=c++20'],
+  dependencies: [wlroots, wayland_server, pixman, libdrm, egl, glesv2, gbm, threads,
+    flutter_engine.partial_dependency(includes: true)],
+)
+bridge_dep = declare_dependency(link_with: bridge, include_directories: include_directories('bridge'),
+  dependencies: [libdrm, egl, glesv2, gbm, threads])
+
 executable('klara',
-  'src/main.c', 'src/flutter.c', 'src/shell.c', 'src/content.c', 'src/input.c', 'src/clipboard.c', 'src/json.c',
-  xdg_shell_server_h,
-  dependencies: [wlroots, wayland_server, xkbcommon, pixman, libdrm, threads, flutter_engine],
+  'src/main.cc', 'src/server.cc', 'src/flutter.cc', 'src/shell.cc', 'src/content.cc', 'src/input.cc',
+  'src/clipboard.cc', 'src/json.cc', xdg_shell_server_h,
+  cpp_args: ['-Wno-missing-field-initializers'],
+  override_options: ['cpp_std=c++20'], # also in a build folder from before
+  dependencies: [wlroots, wayland_server, xkbcommon, pixman, libdrm, threads, bridge_dep, flutter_engine],
   install: true,
 )
 
 # Pseudo terminals for the terminal app.
-skal = executable('skal', '../skal/skal.c', dependencies: [cc.find_library('util', required: false)], install: true)
+skal = executable('skal', '../skal/skal.cc',
+  cpp_args: ['-Wno-missing-field-initializers'], override_options: ['cpp_std=c++20'],
+  dependencies: [threads, cxx.find_library('util', required: false)], install: true)
 test('skal', find_program('../skal/test_skal.py'), args: [skal])
 
 # Small xdg-shell client used to test Klara (no toolkit needed).
 executable('klara-demo-client',
-  'tests/demo_client.c', xdg_shell_client_h, xdg_shell_c,
-  dependencies: [wayland_client, xkbcommon, cc.find_library('m')],
+  'tests/demo_client.cc', xdg_shell_client_h, xdg_shell_c,
+  cpp_args: ['-Wno-missing-field-initializers'], override_options: ['cpp_std=c++20'],
+  dependencies: [wayland_client, xkbcommon, threads],
 )
 
-json_test = executable('json-test', 'tests/json_test.c', 'src/json.c',
+json_test = executable('json-test', 'tests/json_test.cc', 'src/json.cc', override_options: ['cpp_std=c++20'],
   include_directories: include_directories('src'))
 test('json', json_test)
 
-if add_languages('cpp', native: false, required: false)
-  subdir('styles')
-endif
+test('bridge', executable('bridge-test', 'tests/bridge_test.cc',
+  cpp_args: ['-Wno-missing-field-initializers'], override_options: ['cpp_std=c++20'],
+  dependencies: [wlroots, wayland_server, pixman, bridge_dep, flutter_engine]))
+
+subdir('styles')

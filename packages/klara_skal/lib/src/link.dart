@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 /// The `skal` helper that owns a program's pseudo terminal, reached over its
-/// stdin/stdout or over a socket. See `skal/skal.c` for the frames.
+/// stdin/stdout or over a socket. See `skal/skal.cc` for the frames.
 class SkalLink {
   SkalLink(Stream<List<int>> input, this._send, this._close) {
     _sub = input.listen(_feed, onError: (_) => _ended(), onDone: _ended);

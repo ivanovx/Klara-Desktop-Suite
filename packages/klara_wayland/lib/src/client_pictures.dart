@@ -5,12 +5,23 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
-/// What one client looks like, as the compositor last sent it.
+/// What one client looks like, as the compositor last sent it: a texture that
+/// changes by itself, or an [image] where the compositor has no GPU.
 class ClientPicture extends ChangeNotifier {
   ui.Image? _image;
   ui.Image? get image => _image;
 
-  /// Pixels of [image] per logical pixel.
+  /// The texture with the client's id has the picture.
+  bool get isTexture => _isTexture;
+  bool _isTexture = false;
+
+  bool get isEmpty => !_isTexture && _image == null;
+
+  /// Size in pixels.
+  Size get pixels => _pixels;
+  Size _pixels = Size.zero;
+
+  /// Pixels per logical pixel.
   double get scale => _scale;
   double _scale = 1;
 
@@ -35,15 +46,17 @@ class ClientPicture extends ChangeNotifier {
     return c.future;
   }
 
-  void _show(ui.Image image, int serial, double scale) {
+  void _show(ui.Image? image, Size pixels, int serial, int scale) {
     if (_disposed) {
-      image.dispose();
+      image?.dispose();
       return;
     }
     _image?.dispose();
     _image = image;
+    _isTexture = image == null;
+    _pixels = pixels;
     _serial = serial;
-    _scale = scale;
+    if (scale > 0) _scale = scale.toDouble();
     _waiting.removeWhere((w) {
       if (w.$1 > serial) return false;
       w.$2.complete();
@@ -54,9 +67,10 @@ class ClientPicture extends ChangeNotifier {
 
   /// Nobody paints it: give the memory back.
   void clear() {
-    if (_image == null) return;
-    _image!.dispose();
+    if (isEmpty) return;
+    _image?.dispose();
     _image = null;
+    _isTexture = false;
     _serial = -1;
   }
 
@@ -74,12 +88,15 @@ class ClientPicture extends ChangeNotifier {
 }
 
 /// Receives the pictures of clients (channel `klara/content`, see
-/// `klara/src/content.c`).
+/// `klara/src/content.cc`).
 class ClientPictures {
-  ClientPictures({BinaryMessenger? messenger})
+  ClientPictures({BinaryMessenger? messenger, this.onRemoved})
       : _messenger = messenger ?? ServicesBinding.instance.defaultBinaryMessenger {
     _messenger.setMessageHandler(channel, _receive);
   }
+
+  /// The picture of this client is painted no more.
+  final void Function(int clientId)? onRemoved;
 
   static const channel = 'klara/content';
   static const headerBytes = 32;
@@ -89,7 +106,12 @@ class ClientPictures {
 
   ClientPicture of(int clientId) => _all.putIfAbsent(clientId, ClientPicture.new);
 
-  void remove(int clientId) => _all.remove(clientId)?.dispose();
+  void remove(int clientId) {
+    final picture = _all.remove(clientId);
+    if (picture == null) return;
+    if (picture.isTexture) onRemoved?.call(clientId);
+    picture.dispose();
+  }
 
   /// The answer asks for the next picture, so it waits until this one is on
   /// its way to the screen.
@@ -97,12 +119,18 @@ class ClientPictures {
     if (m == null || m.lengthInBytes < headerBytes) return null;
     int u32(int i) => m.getUint32(i * 4, Endian.host);
     final id = u32(0), serial = u32(1), width = u32(2), height = u32(3), scale = u32(4);
-    if (width == 0 || height == 0 || m.lengthInBytes < headerBytes + width * height * 4) return null;
+    if (width == 0 || height == 0) return null;
+    final size = Size(width.toDouble(), height.toDouble());
+    if (u32(5) == 1) {
+      of(id)._show(null, size, serial, scale);
+      return null;
+    }
+    if (m.lengthInBytes < headerBytes + width * height * 4) return null;
     final picture = of(id);
     final done = picture._arriving.then((_) async {
       try {
         final pixels = Uint8List.sublistView(m, headerBytes, headerBytes + width * height * 4);
-        picture._show(await _decode(pixels, width, height), serial, scale == 0 ? 1 : scale.toDouble());
+        picture._show(await _decode(pixels, width, height), size, serial, scale);
       } catch (e) {
         debugPrint('[ClientPictures] client $id: $e');
       }
