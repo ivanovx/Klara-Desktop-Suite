@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:klara_applets/testing.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_finder/klara_finder.dart';
 import 'package:klara_pod/testing.dart';
@@ -252,7 +253,10 @@ void main() {
   testWidgets('settings: add an account, errors stay in the sheet', (t) async {
     await start(t);
     final id = shell.openWindow(settingsAppId, title: 'System Settings');
-    await show(t, SettingsView(controller: session, window: shell.windows.firstWhere((w) => w.id == id)));
+    settingsPage.value = 'account';
+    final applets = offlineApplets(Directory('${root.path}/applets'));
+    addTearDown(applets.dispose);
+    await show(t, SettingsView(controller: session, applets: applets, window: shell.windows.firstWhere((w) => w.id == id)));
     await t.tap(find.text('Users & Groups'));
     await t.pump();
     expect(find.text('Ana'), findsOneWidget);

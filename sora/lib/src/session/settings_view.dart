@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:klara_applets/klara_applets.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_session/klara_session.dart';
 import 'package:klara_ui/klara_ui.dart';
@@ -11,11 +12,16 @@ import 'widgets.dart';
 const _muted = Color(0x8C000000);
 const _red = Color(0xFFD70015);
 
-/// System Settings: my account, all accounts, the lock screen.
+/// The page System Settings shows: 'account', 'people', 'lock' or one of
+/// [AppletSettings.pages]. Set from outside to open it there.
+final ValueNotifier<String> settingsPage = ValueNotifier('account');
+
+/// System Settings: my account, all accounts, the lock screen, the applets.
 class SettingsView extends StatefulWidget {
-  const SettingsView({super.key, required this.controller, required this.window, this.focused = true});
+  const SettingsView({super.key, required this.controller, required this.applets, required this.window, this.focused = true});
 
   final SessionController controller;
+  final KlaraApplets applets;
   final ShellWindow window;
   final bool focused;
 
@@ -24,7 +30,7 @@ class SettingsView extends StatefulWidget {
 }
 
 class _SettingsViewState extends State<SettingsView> {
-  int _page = 0;
+  String get _page => settingsPage.value;
 
   /// The sheet over the window, built by whoever opened it.
   Widget? _sheet;
@@ -39,7 +45,7 @@ class _SettingsViewState extends State<SettingsView> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([widget.controller, _service]),
+      listenable: Listenable.merge([widget.controller, _service, settingsPage]),
       builder: (context, _) {
         final me = _service.account;
         return Stack(children: [
@@ -54,7 +60,7 @@ class _SettingsViewState extends State<SettingsView> {
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     if (me != null)
                       _side(
-                        0,
+                        'account',
                         Row(children: [
                           AvatarView(account: me, size: 36),
                           const SizedBox(width: 9),
@@ -68,17 +74,24 @@ class _SettingsViewState extends State<SettingsView> {
                         tall: true,
                       ),
                     const SizedBox(height: 8),
-                    _side(1, Text('Users & Groups', style: uiText())),
-                    _side(2, Text('Lock Screen', style: uiText())),
+                    _side('people', Text('Users & Groups', style: uiText())),
+                    _side('lock', Text('Lock Screen', style: uiText())),
+                    const SizedBox(height: 10),
+                    for (final e in AppletSettings.pages.entries) _side(e.key, Text(e.value, style: uiText())),
                   ]),
                 ),
                 Expanded(
-                  child: !_service.available && _page != 2
+                  child: !_service.available && (_page == 'account' || _page == 'people')
                       ? Center(child: Text('The session service is not running.', style: uiText(color: _muted)))
                       : SingleChildScrollView(
                           key: ValueKey(_page),
                           padding: const EdgeInsets.fromLTRB(22, 40, 22, 22),
-                          child: switch (_page) { 0 => _mine(me), 1 => _people(), _ => _lock() },
+                          child: switch (_page) {
+                            'account' => _mine(me),
+                            'people' => _people(),
+                            'lock' => _lock(),
+                            final p => AppletSettings(page: p, applets: widget.applets, openSheet: _open, closeSheet: _close),
+                          },
                         ),
                 ),
               ]),
@@ -99,9 +112,9 @@ class _SettingsViewState extends State<SettingsView> {
     );
   }
 
-  Widget _side(int page, Widget child, {bool tall = false}) => GestureDetector(
+  Widget _side(String page, Widget child, {bool tall = false}) => GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _page = page),
+        onTap: () => settingsPage.value = page,
         child: Container(
           padding: EdgeInsets.symmetric(horizontal: 9, vertical: tall ? 7 : 6),
           margin: const EdgeInsets.only(bottom: 2),
@@ -110,29 +123,9 @@ class _SettingsViewState extends State<SettingsView> {
         ),
       );
 
-  Widget _title(String s) => Padding(padding: const EdgeInsets.only(bottom: 14), child: Text(s, style: uiText(size: 17, weight: FontWeight.w700)));
-
-  Widget _group(List<Widget> rows) => Container(
-        margin: const EdgeInsets.only(bottom: 14),
-        decoration: BoxDecoration(color: const Color(0xFFFFFFFF), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0x14000000))),
-        child: Column(children: [
-          for (final (i, r) in rows.indexed) ...[
-            if (i > 0) const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: SizedBox(height: 1, child: ColoredBox(color: Color(0x14000000), child: SizedBox.expand()))),
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9), child: r),
-          ],
-        ]),
-      );
-
-  Widget _row(String label, Widget trailing, {String? hint}) => Row(children: [
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(label, style: uiText()),
-            if (hint != null) Text(hint, style: uiText(size: 11, color: _muted)),
-          ]),
-        ),
-        const SizedBox(width: 12),
-        trailing,
-      ]);
+  Widget _title(String s) => SettingsTitle(s);
+  Widget _group(List<Widget> rows) => SettingsGroup(children: rows);
+  Widget _row(String label, Widget trailing, {String? hint}) => SettingsRow(label, trailing, hint: hint);
 
   Widget _note() => Text(
         'Names, passwords and accounts can be changed once the “accountsservice” package is installed.',

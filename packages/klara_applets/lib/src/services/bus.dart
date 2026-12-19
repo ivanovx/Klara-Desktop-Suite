@@ -47,6 +47,8 @@ class BusMirror extends ChangeNotifier {
   Future<void> _start() async {
     void dead(Object e) => _stop(); // no bus, or it went away
     try {
+      await client.ping(); // is there a bus at all?
+      if (_disposed) return;
       _subs.add(client.nameOwnerChanged.where((e) => e.name == service).listen((e) {
         if (e.newOwner != null) {
           _read();

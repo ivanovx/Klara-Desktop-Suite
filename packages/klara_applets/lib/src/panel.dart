@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 import 'package:klara_ui/klara_ui.dart';
 
@@ -10,7 +12,7 @@ class PanelColors {
   final bool dark;
 
   Color get text => dark ? const Color(0xF0FFFFFF) : const Color(0xE0000000);
-  Color get muted => text.withValues(alpha: 0.55);
+  Color get muted => text.withValues(alpha: 0.62);
   Color get hover => (dark ? const Color(0xFFFFFFFF) : const Color(0xFF000000)).withValues(alpha: 0.10);
   Color get fill => (dark ? const Color(0xFFFFFFFF) : const Color(0xFF000000)).withValues(alpha: 0.12);
   Color get error => dark ? const Color(0xFFFF6961) : const Color(0xFFD70015);
@@ -94,7 +96,7 @@ class PanelNote extends StatelessWidget {
     final c = PanelColors.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(9, 4, 9, 8),
-      child: Text(text, style: c.style(size: 12, color: c.muted)),
+      child: Text.rich(symbolText(text), style: c.style(size: 12, color: c.muted)),
     );
   }
 }
@@ -179,7 +181,7 @@ class PanelSign extends StatelessWidget {
           height: size,
           alignment: Alignment.center,
           decoration: BoxDecoration(shape: BoxShape.circle, color: on ? KlaraTokens.accent : c.fill),
-          child: GlyphIcon(glyph, color: on ? const Color(0xFFFFFFFF) : c.text, level: level, size: size * 0.5),
+          child: GlyphIcon(glyph, color: on ? const Color(0xFFFFFFFF) : c.text, level: level, size: math.min(size * 0.5, size * 0.66 / glyph.aspect)),
         ),
       ),
     );

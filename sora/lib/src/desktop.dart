@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:klara_applets/klara_applets.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_dock/klara_dock.dart';
 import 'package:klara_finder/klara_finder.dart';
@@ -24,13 +25,14 @@ import 'window_layer.dart';
 /// When the top window is fullscreen, Pane and Dock slide away and come
 /// back while the pointer touches the top / bottom screen edge.
 class Desktop extends StatefulWidget {
-  const Desktop({super.key, required this.shell, required this.finder, required this.pods, required this.session, required this.skal, required this.onSystemAction});
+  const Desktop({super.key, required this.shell, required this.finder, required this.pods, required this.session, required this.skal, required this.applets, required this.onSystemAction});
 
   final ShellController shell;
   final FinderService finder;
   final PodService pods;
   final SessionController session;
   final SkalService skal;
+  final KlaraApplets applets;
   final ValueChanged<String> onSystemAction;
 
   @override
@@ -64,9 +66,15 @@ class _DesktopState extends State<Desktop> {
 
   late final Map<String, WindowContentBuilder> _contents = {
     finderAppId: (context, window, focused) => FinderView(service: widget.finder, window: window, focused: focused),
-    settingsAppId: (context, window, focused) => SettingsView(controller: widget.session, window: window, focused: focused),
+    settingsAppId: (context, window, focused) => SettingsView(controller: widget.session, applets: widget.applets, window: window, focused: focused),
     skalAppId: (context, window, focused) => SkalView(service: widget.skal, window: window, focused: focused),
   };
+
+  /// The fullscreen window has its title bar from the shell.
+  bool get _shellTitle {
+    final w = widget.shell.fullscreenWindow, shell = widget.shell;
+    return w != null && shell is WaylandShell && shell.isClientWindow(w.id) && !shell.hasOwnTitleBar(w.id);
+  }
 
   /// On Klara: the hole through which a Wayland client shows.
   Widget? _clientBody(ShellWindow window, ValueListenable<bool> live) {
@@ -74,7 +82,11 @@ class _DesktopState extends State<Desktop> {
     if (shell is! WaylandShell) return null;
     final id = shell.clientIdOf(window.id);
     if (id == null) return null;
-    return ClientSurface(clientId: id, layout: shell.layout, live: live);
+    return ClientDragArea(
+      shell: shell,
+      windowId: window.id,
+      child: ClientSurface(clientId: id, layout: shell.layout, live: live),
+    );
   }
 
   static EdgeInsets _exposeInsets(bool missionControl) => EdgeInsets.fromLTRB(
@@ -127,6 +139,7 @@ class _DesktopState extends State<Desktop> {
                     contents: _contents,
                     exposeInsets: _exposeInsets,
                     clientBody: _clientBody,
+                    revealTitle: _revealPane,
                   ),
                 ),
                 Positioned.fill(child: QuickLookOverlay(service: finder)),
@@ -157,14 +170,15 @@ class _DesktopState extends State<Desktop> {
 
                 // Edge triggers while fullscreen.
                 if (fullscreen) ...[
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: 3,
+                  Positioned.fill(
                     child: MouseRegion(
                       opaque: false,
-                      onEnter: (_) => setState(() => _revealPane = true),
+                      onHover: (e) {
+                        // Both bars stay while the pointer is on either.
+                        final y = e.localPosition.dy;
+                        final show = y < 3 || (_revealPane && y < KlaraTokens.paneHeight + (_shellTitle ? kClientTitleBarHeight : 0));
+                        if (show != _revealPane) setState(() => _revealPane = show);
+                      },
                       child: const SizedBox.expand(),
                     ),
                   ),
@@ -188,20 +202,17 @@ class _DesktopState extends State<Desktop> {
                   child: _Slide(
                     visible: showPane,
                     hiddenOffset: const Offset(0, -1.2),
-                    child: MouseRegion(
-                      onExit: (_) {
-                        if (_revealPane) setState(() => _revealPane = false);
-                      },
-                      child: Pane(
-                        controller: shell,
-                        // Over a fullscreen window the bar needs its own backdrop.
-                        backdropBrightness: fullscreen ? Brightness.light : KlaraWallpaper.topBrightness,
-                        solid: fullscreen,
-                        onSystemAction: widget.onSystemAction,
-                      ),
+                    child: Pane(
+                      controller: shell,
+                      // Over a fullscreen window the bar needs its own backdrop.
+                      backdropBrightness: fullscreen ? Brightness.light : KlaraWallpaper.topBrightness,
+                      solid: fullscreen,
+                      applets: widget.applets.host,
+                      onSystemAction: widget.onSystemAction,
                     ),
                   ),
                 ),
+                Positioned(top: KlaraTokens.paneHeight + 14, right: 14, child: AppletHud(host: widget.applets.host)),
                 Positioned(
                   left: 0,
                   right: 0,

@@ -1,0 +1,44 @@
+@import url("resource:///org/gtk/libgtk/theme/Default/Default-light.css");
+@import url("klara.css");
+
+/* Window 0xFBFBFD as Sora's title bars, accent as KlaraTokens.accent. */
+@define-color k_accent #0a84ff;
+@define-color k_accent_press #0070e0;
+@define-color k_text rgba(0, 0, 0, 0.88);
+@define-color k_dim rgba(0, 0, 0, 0.5);
+@define-color k_off rgba(0, 0, 0, 0.26);
+@define-color k_bar #fbfbfd;
+@define-color k_bg #f2f2f5;
+@define-color k_base #ffffff;
+@define-color k_side #ebebef;
+@define-color k_menu #f7f7f9;
+@define-color k_line rgba(0, 0, 0, 0.1);
+@define-color k_edge rgba(0, 0, 0, 0.16);
+@define-color k_button #ffffff;
+@define-color k_button_press #e4e4e8;
+@define-color k_fill rgba(0, 0, 0, 0.07);
+@define-color k_fill_more rgba(0, 0, 0, 0.12);
+@define-color k_thumb rgba(0, 0, 0, 0.32);
+@define-color k_light_off #d0d0d4;
+
+/* Names that programs use in their own styles. */
+@define-color theme_fg_color @k_text;
+@define-color theme_text_color @k_text;
+@define-color theme_bg_color @k_bg;
+@define-color theme_base_color @k_base;
+@define-color theme_selected_bg_color @k_accent;
+@define-color theme_selected_fg_color #ffffff;
+@define-color insensitive_bg_color @k_bg;
+@define-color insensitive_fg_color @k_off;
+@define-color insensitive_base_color @k_base;
+@define-color theme_unfocused_fg_color @k_dim;
+@define-color theme_unfocused_text_color @k_text;
+@define-color theme_unfocused_bg_color @k_bg;
+@define-color theme_unfocused_base_color @k_base;
+@define-color theme_unfocused_selected_bg_color @k_accent;
+@define-color theme_unfocused_selected_fg_color #ffffff;
+@define-color borders @k_line;
+@define-color unfocused_borders @k_line;
+@define-color content_view_bg @k_base;
+@define-color text_view_bg @k_base;
+

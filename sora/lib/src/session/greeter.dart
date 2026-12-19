@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:klara_applets/klara_applets.dart';
 import 'package:klara_session/klara_session.dart';
 import 'package:klara_ui/klara_ui.dart';
+import 'package:klara_wayland/klara_wayland.dart';
 
 import 'login_view.dart';
 
@@ -25,6 +27,34 @@ class _GreeterAppState extends State<GreeterApp> {
   late final GreetdClient? _greetd = widget.greetd ?? GreetdClient.fromEnvironment();
   late final List<Account> _accounts = widget.accounts ?? accountsFromPasswd(_read('/etc/passwd'));
   late final int _last = _accounts.indexWhere((a) => a.userName == _read(_lastFile).trim());
+
+  static const _shell = MethodChannel('klara/shell', JSONMethodCodec());
+
+  /// The layouts the computer was installed with; nobody's own are known yet.
+  late final KeyboardService _keyboard = KeyboardService(
+    configure: ({required layouts, required variants, required options, required rate, required delay}) =>
+        WaylandShell.sendKeyboard(_shell, layouts: layouts, variants: variants, options: options, rate: rate, delay: delay),
+    select: (g) async {
+      await _shell.invokeMethod<Object?>('keyboardGroup', {'group': g}).catchError((Object _) => null);
+    },
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _shell.setMethodCallHandler((c) async {
+      if (c.method == 'keyboardGroup') _keyboard.groupChanged(((c.arguments as Map)['group'] as num).toInt());
+      return null;
+    });
+    _keyboard.catalog();
+  }
+
+  @override
+  void dispose() {
+    _shell.setMethodCallHandler(null);
+    _keyboard.dispose();
+    super.dispose();
+  }
 
   static String get _lastFile => '${Platform.environment['XDG_CACHE_HOME'] ?? '${Platform.environment['HOME'] ?? ''}/.cache'}/klara-last-user';
 
@@ -48,7 +78,7 @@ class _GreeterAppState extends State<GreeterApp> {
         ..writeAsStringSync(a.userName);
     } catch (_) {} // only a convenience
     // greetd starts the session once the greeter (the compositor) is gone.
-    (widget.onDone ?? () => const MethodChannel('klara/shell', JSONMethodCodec()).invokeMethod<Object?>('quit'))();
+    (widget.onDone ?? () => _shell.invokeMethod<Object?>('quit'))();
     return null;
   }
 
@@ -64,6 +94,7 @@ class _GreeterAppState extends State<GreeterApp> {
           style: KlaraTokens.text,
           child: LoginView(
             accounts: _accounts,
+            keyboard: _keyboard,
             initial: _last < 0 ? 0 : _last,
             note: _greetd == null
                 ? 'The login service (greetd) is not running.'

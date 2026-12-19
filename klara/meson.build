@@ -54,3 +54,7 @@ executable('klara-demo-client',
 json_test = executable('json-test', 'tests/json_test.c', 'src/json.c',
   include_directories: include_directories('src'))
 test('json', json_test)
+
+if add_languages('cpp', native: false, required: false)
+  subdir('styles')
+endif

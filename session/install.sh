@@ -17,6 +17,7 @@ if [ "${1:-}" = --uninstall ]; then
 	fi
 	for p in "${programs[@]}"; do rm -f "$D$bin/$p"; done
 	rm -rf "$D$share" "$D$lib"
+	rm -f "$D$PREFIX/share/themes/Klara"
 	rm -f "$D/usr/share/wayland-sessions/klara.desktop" "$D/etc/pam.d/klara" "$D/etc/greetd/klara.toml"
 	echo "Klara is removed. People's files and settings stay."
 	exit 0
@@ -40,6 +41,19 @@ install -m755 "$root/klara/build/klara" "$root/klara/build/skal" "$root/session/
 	"$root"/Pod/bin/{ttbusd,appd,sessiond,podctl} "$D$bin/"
 install -m644 "$engine/libflutter_engine.so" "$D$lib/"
 install -m644 "$engine/icudtl.dat" "$root/session/klara-env.sh" "$D$share/"
+# The look of GTK and Qt programs.
+rm -rf "$D$share/style" "$D$lib/qt"
+cp -r "$root/style" "$D$share/style"
+chmod -R u=rwX,go=rX "$D$share/style"
+[ -n "$D" ] || chown -R root:root "$share/style"
+install -d "$D$PREFIX/share/themes"
+ln -sfn "$share/style/data/themes/Klara" "$D$PREFIX/share/themes/Klara"
+if compgen -G "$root/klara/build/styles/libklarastyle*.so" >/dev/null; then
+	install -d "$D$lib/qt/styles"
+	install -m755 "$root"/klara/build/styles/libklarastyle*.so "$D$lib/qt/styles/"
+else
+	echo "no Qt look: install qt6-base-dev (and qtbase5-dev) and build Klara again if you want it" >&2
+fi
 rm -rf "$D$share/flutter_assets.new"
 cp -r "$root/sora/build/flutter_assets" "$D$share/flutter_assets.new"
 chmod -R u=rwX,go=rX "$D$share/flutter_assets.new"

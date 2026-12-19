@@ -1,19 +1,10 @@
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:klara_applets/klara_applets.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_ui/klara_ui.dart';
 
-import 'clock.dart';
-import 'status_icons.dart';
-
-/// One entry on the right side of the Pane.
-@immutable
-class PaneStatusItem {
-  const PaneStatusItem({required this.id, required this.builder, this.menu = const []});
-
-  final String id;
-  final Widget Function(Color foreground) builder;
-  final List<MenuEntry> menu;
-}
 
 /// The Klara Pane: the top menu bar.
 ///
@@ -23,7 +14,9 @@ class PaneStatusItem {
 /// * A menu opens on mouse *down*. While one is open, hovering another title
 ///   switches to it; clicking the open title, clicking outside or Esc closes.
 ///   ←/→ move between menus, ↑/↓/Enter work inside a menu.
-/// * Right: status items with their own menus, then the clock.
+/// * Right: the [AppletHost]'s applets. A press opens the applet's panel, the
+///   wheel goes to the applet, a right click offers to hide it, and ⌘‑drag
+///   moves it (or takes it off the bar).
 /// * Adaptive: transparent over the wallpaper with a foreground picked from
 ///   the wallpaper brightness; solid when Reduce Transparency is on.
 class Pane extends StatefulWidget {
@@ -31,8 +24,7 @@ class Pane extends StatefulWidget {
     super.key,
     required this.controller,
     this.backdropBrightness = Brightness.dark,
-    this.use24h = false,
-    this.statusItems,
+    this.applets,
     this.onSystemAction,
     this.solid = false,
   });
@@ -41,65 +33,15 @@ class Pane extends StatefulWidget {
 
   /// Brightness of the wallpaper behind the bar: dark → white text.
   final Brightness backdropBrightness;
-  final bool use24h;
 
   /// Force an opaque bar (e.g. revealed over a fullscreen window).
   final bool solid;
 
-  /// Defaults to [defaultStatusItems].
-  final List<PaneStatusItem>? statusItems;
+  /// The items on the right.
+  final AppletHost? applets;
 
   /// System menu actions the shell does not handle itself (sleep, restart…).
   final ValueChanged<String>? onSystemAction;
-
-  static final List<PaneStatusItem> defaultStatusItems = [
-    PaneStatusItem(
-      id: 'battery',
-      builder: (c) => PaneGlyphIcon(PaneGlyph.battery, color: c, level: 0.86),
-      menu: const [
-        MenuAction('battery_info', 'Battery  86%', enabled: false),
-        MenuAction('power_source', 'Power Source: Battery', enabled: false),
-        MenuDivider(),
-        MenuAction('battery_settings', 'Battery Settings…'),
-      ],
-    ),
-    PaneStatusItem(
-      id: 'wifi',
-      builder: (c) => PaneGlyphIcon(PaneGlyph.wifi, color: c),
-      menu: const [
-        MenuAction('wifi_toggle', 'Wi‑Fi', checked: true),
-        MenuDivider(),
-        MenuAction('net_home', 'Klara‑Home', checked: true),
-        MenuAction('net_office', 'Office 5G'),
-        MenuAction('net_guest', 'Guest'),
-        MenuDivider(),
-        MenuAction('wifi_settings', 'Wi‑Fi Settings…'),
-      ],
-    ),
-    PaneStatusItem(
-      id: 'control_center',
-      builder: (c) => PaneGlyphIcon(PaneGlyph.controlCenter, color: c),
-      menu: const [
-        MenuAction('cc_wifi', 'Wi‑Fi', checked: true),
-        MenuAction('cc_bluetooth', 'Bluetooth', checked: true),
-        MenuAction('cc_airdrop', 'Nearby Share'),
-        MenuDivider(),
-        MenuAction('cc_reduce_transparency', 'Reduce Transparency'),
-        MenuAction('cc_dark', 'Dark Glass'),
-      ],
-    ),
-    PaneStatusItem(
-      id: 'focus',
-      builder: (c) => PaneGlyphIcon(PaneGlyph.focus, color: c),
-      menu: const [
-        MenuAction('focus_dnd', 'Do Not Disturb'),
-        MenuAction('focus_work', 'Work'),
-        MenuAction('focus_sleep', 'Sleep'),
-        MenuDivider(),
-        MenuAction('focus_settings', 'Focus Settings…'),
-      ],
-    ),
-  ];
 
   @override
   State<Pane> createState() => _PaneState();
@@ -133,44 +75,106 @@ class _PaneState extends State<Pane> {
   _Slot? _open;
   GlassMenuHandle? _handle;
   int _session = 0;
+  DateTime _slidAt = DateTime(0);
   String? _lastFocusedApp;
 
   List<MenuBarMenu> get _menus => [StandardMenus.system, ...widget.controller.focusedApp.menus];
-  List<PaneStatusItem> get _status => widget.statusItems ?? Pane.defaultStatusItems;
+  List<Applet> get _status => widget.applets?.visible ?? const [];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.applets?.onOpenPanel = _openApplet;
+  }
+
+  @override
+  void didUpdateWidget(Pane old) {
+    super.didUpdateWidget(old);
+    if (old.applets == widget.applets) return;
+    old.applets?.onOpenPanel = null;
+    widget.applets?.onOpenPanel = _openApplet;
+  }
+
+  /// Also for one without a place on the bar: below Control Centre, or in the
+  /// corner.
+  void _openApplet(String id) => WidgetsBinding.instance
+    ..addPostFrameCallback((_) {
+      if (mounted && _open != _StatusSlot(id)) _openSlot(_StatusSlot(id));
+    })
+    ..scheduleFrame();
 
   GlobalKey _keyFor(_Slot s) => _keys.putIfAbsent(s, GlobalKey.new);
 
   @override
   void dispose() {
+    widget.applets?.onOpenPanel = null;
     _handle?.close();
+    widget.controller.setModal(this, false);
     super.dispose();
   }
 
   List<MenuEntry> _itemsFor(_Slot slot) => switch (slot) {
         _MenuSlot(:final index) => _menus[index].items,
-        _StatusSlot(:final id) => _status.firstWhere((s) => s.id == id).menu,
+        _StatusSlot() => const [],
       };
 
-  void _openSlot(_Slot slot) {
-    final ctx = _keyFor(slot).currentContext;
-    if (ctx == null) return;
-    final box = ctx.findRenderObject()! as RenderBox;
-    final isStatus = slot is _StatusSlot;
-    final anchor = box.localToGlobal(Offset(isStatus ? box.size.width : 0, box.size.height + 3));
+  void _openSlot(_Slot slot, {bool options = false}) {
+    final applet = slot is _StatusSlot ? widget.applets?.byId(slot.id) : null;
+    if (slot is _StatusSlot && applet == null) return;
+    final ctx = _keyFor(slot).currentContext ?? _keyFor(const _StatusSlot('control_center')).currentContext;
+    final Offset anchor;
+    if (ctx != null) {
+      final box = ctx.findRenderObject()! as RenderBox;
+      anchor = box.localToGlobal(Offset(applet != null ? box.size.width : 0, box.size.height + 3));
+    } else if (applet != null) {
+      final box = context.findRenderObject()! as RenderBox;
+      anchor = box.localToGlobal(Offset(box.size.width - 6, box.size.height + 3));
+    } else {
+      return;
+    }
 
     _handle?.close(); // previous session ends silently (session check below)
     final session = ++_session;
     setState(() => _open = slot);
 
-    final handle = showGlassMenu(
-      context: context,
-      anchor: anchor,
-      align: isStatus ? GlassMenuAlign.end : GlassMenuAlign.start,
-      items: _itemsFor(slot),
-      barrierInsets: const EdgeInsets.only(top: KlaraTokens.paneHeight),
-      onLeft: () => _step(-1),
-      onRight: () => _step(1),
-    );
+    final barrier = const EdgeInsets.only(top: KlaraTokens.paneHeight);
+    final GlassMenuHandle handle;
+    if (applet != null && !options) {
+      // Panels have fields: the keyboard is the shell's while one is open.
+      widget.controller.setModal(this, true);
+      applet.onOpened();
+      handle = showGlassPanel(
+        context: context,
+        anchor: anchor,
+        align: GlassMenuAlign.end,
+        builder: applet.buildPanel,
+        barrierInsets: barrier,
+        onLeft: () => _step(-1),
+        onRight: () => _step(1),
+      );
+      handle.result.then((_) {
+        applet.onClosed();
+        if (mounted && session == _session) widget.controller.setModal(this, false);
+      });
+    } else {
+      widget.controller.setModal(this, false);
+      handle = showGlassMenu(
+        context: context,
+        anchor: anchor,
+        align: applet != null ? GlassMenuAlign.end : GlassMenuAlign.start,
+        items: applet != null
+            ? [
+                if (applet.settingsPage != null) MenuAction('settings', '${applet.name} Settings…'),
+                const MenuAction('hide', 'Hide from Menu Bar'),
+                const MenuDivider(),
+                const MenuAction('menubar', 'Menu Bar Settings…'),
+              ]
+            : _itemsFor(slot),
+        barrierInsets: barrier,
+        onLeft: () => _step(-1),
+        onRight: () => _step(1),
+      );
+    }
     _handle = handle;
     handle.result.then((action) {
       if (!mounted) return;
@@ -192,21 +196,80 @@ class _PaneState extends State<Pane> {
     ];
     final i = slots.indexOf(_open ?? slots.first);
     final next = slots[(i + delta) % slots.length];
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _openSlot(next);
-    });
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted) _openSlot(next);
+      })
+      ..scheduleFrame(); // nothing else may be moving
   }
 
   void _onTitleDown(_Slot slot) {
     if (_open == slot) {
-      _handle?.close();
+      // The pointer just slid here and opened it; the press meant the same.
+      if (DateTime.now().difference(_slidAt) > const Duration(milliseconds: 500)) _handle?.close();
     } else {
       _openSlot(slot);
     }
   }
 
   void _onTitleHover(_Slot slot) {
-    if (_open != null && _open != slot) _openSlot(slot);
+    if (_open == null || _open == slot) return;
+    _slidAt = DateTime.now();
+    _openSlot(slot);
+  }
+
+  // ── ⌘‑drag ───────────────────────────────────────────────────────────────
+
+  String? _dragging;
+  Offset _dragAt = Offset.zero;
+
+  /// Far enough below the bar, letting go takes the item off it.
+  bool get _dragOff => _dragAt.dy > KlaraTokens.paneHeight * 2;
+
+  void _onAppletDown(Applet a, PointerDownEvent e) {
+    if (e.buttons == kSecondaryButton) return _openSlot(_StatusSlot(a.id), options: true);
+    if (e.buttons != kPrimaryButton) return;
+    if (HardwareKeyboard.instance.isMetaPressed) {
+      _handle?.close();
+      setState(() {
+        _dragging = a.id;
+        _dragAt = e.position;
+      });
+    } else {
+      _onTitleDown(_StatusSlot(a.id));
+    }
+  }
+
+  void _onAppletMove(PointerMoveEvent e) {
+    final id = _dragging;
+    if (id == null) return;
+    setState(() => _dragAt = e.position);
+    if (_dragOff) return;
+    // Before the first item whose middle is to the right of the pointer.
+    final others = _status.where((a) => a.id != id).toList();
+    String? before;
+    for (final a in others) {
+      final box = _keyFor(_StatusSlot(a.id)).currentContext?.findRenderObject() as RenderBox?;
+      if (box != null && e.position.dx < box.localToGlobal(box.size.center(Offset.zero)).dx) {
+        before = a.id;
+        break;
+      }
+    }
+    if (before == null && others.isNotEmpty) {
+      // Right of the last one shown, not behind hidden ones further on.
+      final all = widget.applets!.applets;
+      final next = all.indexWhere((a) => a.id == others.last.id) + 1;
+      before = next < all.length ? all[next].id : null;
+      if (before == id) return;
+    }
+    widget.applets!.move(id, before: before);
+  }
+
+  void _onAppletUp() {
+    final id = _dragging;
+    if (id == null) return;
+    if (_dragOff) widget.applets?.byId(id)?.show = AppletShow.never;
+    setState(() => _dragging = null);
   }
 
   void _dispatch(_Slot slot, MenuAction action) {
@@ -222,14 +285,22 @@ class _PaneState extends State<Pane> {
         }
       case _MenuSlot():
         c.performMenuAction(c.focusedAppId, action.id);
-      case _StatusSlot():
-        widget.onSystemAction?.call(action.id);
+      case _StatusSlot(:final id):
+        final a = widget.applets?.byId(id);
+        switch (action.id) {
+          case 'hide':
+            a?.show = AppletShow.never;
+          case 'settings':
+            widget.applets?.openSettings(a!.settingsPage!);
+          default:
+            widget.applets?.openSettings(action.id);
+        }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(listenable: widget.controller, builder: _buildBar);
+    return ListenableBuilder(listenable: Listenable.merge([widget.controller, widget.applets]), builder: _buildBar);
   }
 
   Widget _buildBar(BuildContext context, Widget? _) {
@@ -273,23 +344,28 @@ class _PaneState extends State<Pane> {
     ];
 
     final right = <Widget>[
-      for (final s in _status)
-        _PaneButton(
-          key: _keyFor(_StatusSlot(s.id)),
-          active: _open == _StatusSlot(s.id),
-          lightHighlight: darkText,
-          onDown: () => _onTitleDown(_StatusSlot(s.id)),
-          onHover: () => _onTitleHover(_StatusSlot(s.id)),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: s.builder(fg),
+      for (final a in _status)
+        Listener(
+          key: ValueKey(a.id),
+          onPointerMove: _onAppletMove,
+          onPointerUp: (_) => _onAppletUp(),
+          onPointerCancel: (_) => _onAppletUp(),
+          onPointerSignal: (e) {
+            if (e is PointerScrollEvent && e.scrollDelta.dy != 0) a.onScroll(-e.scrollDelta.dy.sign);
+          },
+          child: Opacity(
+            opacity: _dragging != a.id ? 1 : (_dragOff ? 0.25 : 0.6),
+            child: _PaneButton(
+              key: _keyFor(_StatusSlot(a.id)),
+              active: _open == _StatusSlot(a.id),
+              lightHighlight: darkText,
+              onPress: (e) => _onAppletDown(a, e),
+              onHover: () => _onTitleHover(_StatusSlot(a.id)),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: a.buildIcon(context, AppletStyle(color: fg, text: base.copyWith(fontWeight: FontWeight.w500))),
+            ),
+          ),
         ),
-      _PaneButton(
-        active: false,
-        lightHighlight: darkText,
-        onDown: () {},
-        onHover: () {},
-        child: PaneClock(style: base.copyWith(fontWeight: FontWeight.w500), use24h: widget.use24h),
-      ),
     ];
 
     Widget bar = SizedBox(
@@ -346,7 +422,8 @@ class _PaneButton extends StatelessWidget {
     super.key,
     required this.active,
     required this.lightHighlight,
-    required this.onDown,
+    this.onDown,
+    this.onPress,
     required this.onHover,
     required this.child,
     this.padding = const EdgeInsets.symmetric(horizontal: 9),
@@ -354,7 +431,10 @@ class _PaneButton extends StatelessWidget {
 
   final bool active;
   final bool lightHighlight;
-  final VoidCallback onDown;
+  final VoidCallback? onDown;
+
+  /// Any button, with the event.
+  final ValueChanged<PointerDownEvent>? onPress;
   final VoidCallback onHover;
   final Widget child;
   final EdgeInsets padding;
@@ -368,7 +448,8 @@ class _PaneButton extends StatelessWidget {
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (e) {
-          if (e.buttons == 1) onDown();
+          onPress?.call(e);
+          if (e.buttons == 1) onDown?.call();
         },
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),

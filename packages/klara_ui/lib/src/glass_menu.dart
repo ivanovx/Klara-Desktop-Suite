@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:klara_core/klara_core.dart';
 
+import 'controls.dart';
 import 'glass_settings.dart';
 import 'glass_surface.dart';
 import 'tokens.dart';
@@ -40,6 +41,24 @@ class GlassMenuPanel extends StatefulWidget {
 
 class _GlassMenuPanelState extends State<GlassMenuPanel> {
   int? _highlight;
+
+  /// `autofocus` alone gives way to the menu this one replaces.
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.autofocus) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
 
   bool _selectable(int i) {
     final e = widget.items[i];
@@ -122,12 +141,12 @@ class _GlassMenuPanelState extends State<GlassMenuPanel> {
                       width: 18,
                       child: entry.checked ? Text('✓', style: TextStyle(fontSize: 12, color: color)) : null,
                     ),
-                    Text(entry.label, style: TextStyle(color: color)),
+                    Text.rich(symbolText(entry.label), style: TextStyle(color: color)),
                     const SizedBox(width: 28),
                     const Spacer(),
                     if (entry.shortcut != null)
                       Text.rich(
-                        _keys(entry.shortcut!),
+                        symbolText(entry.shortcut!),
                         style: TextStyle(
                           fontSize: 13,
                           color: hl ? const Color(0xD9FFFFFF) : (entry.enabled ? secondary : disabled),
@@ -142,7 +161,7 @@ class _GlassMenuPanelState extends State<GlassMenuPanel> {
     }
 
     return Focus(
-      autofocus: widget.autofocus,
+      focusNode: _focus,
       onKeyEvent: _onKey,
       child: GlassSurface(
         borderRadius: BorderRadius.circular(KlaraTokens.menuRadius),
@@ -238,6 +257,8 @@ GlassMenuHandle showGlassPanel({
   VoidCallback? onRight,
 }) {
   final handle = GlassMenuHandle._(Completer<MenuAction?>());
+  final scope = FocusScopeNode();
+  handle.result.whenComplete(() => WidgetsBinding.instance.addPostFrameCallback((_) => scope.dispose()));
   handle._entry = OverlayEntry(
     builder: (context) => _GlassMenuLayer(
       anchor: anchor,
@@ -247,7 +268,7 @@ GlassMenuHandle showGlassPanel({
       barrierInsets: barrierInsets,
       onClose: handle.close,
       child: FocusScope(
-        autofocus: true,
+        node: scope,
         onKeyEvent: (_, e) {
           if (e is KeyUpEvent) return KeyEventResult.ignored;
           final typing = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
@@ -272,17 +293,12 @@ GlassMenuHandle showGlassPanel({
     ),
   );
   Overlay.of(context, rootOverlay: true).insert(handle._entry);
+  // `autofocus` alone gives way to the panel this one replaces.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (handle.isOpen) scope.requestFocus();
+  });
   return handle;
 }
-
-/// ⌘ ⌥ ⇧ ⌫ are missing in most UI fonts; the one Skal brings has them.
-TextSpan _keys(String shortcut) => TextSpan(children: [
-      for (final r in shortcut.runes)
-        TextSpan(
-          text: String.fromCharCode(r),
-          style: r < 0x2190 ? null : const TextStyle(fontFamily: 'packages/klara_skal/Skal Mono', fontFamilyFallback: ['DejaVu Sans']),
-        ),
-    ]);
 
 class _GlassMenuLayer extends StatelessWidget {
   const _GlassMenuLayer({
@@ -328,7 +344,7 @@ class _GlassMenuLayer extends StatelessWidget {
         ),
         Positioned.fill(
           child: CustomSingleChildLayout(
-            delegate: _MenuLayoutDelegate(anchor: anchor, above: above, align: align),
+            delegate: _MenuLayoutDelegate(anchor: anchor, above: above, align: align, below: child != null),
             child: TweenAnimationBuilder<double>(
               tween: Tween(begin: 0, end: 1),
               duration: KlaraTokens.fast,
@@ -353,15 +369,17 @@ class _GlassMenuLayer extends StatelessWidget {
 }
 
 class _MenuLayoutDelegate extends SingleChildLayoutDelegate {
-  _MenuLayoutDelegate({required this.anchor, required this.above, required this.align});
+  _MenuLayoutDelegate({required this.anchor, required this.above, required this.align, this.below = false});
 
+  /// Stays under the anchor and scrolls instead of moving up.
+  final bool below;
   final Offset anchor;
   final bool above;
   final GlassMenuAlign align;
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      BoxConstraints(maxWidth: constraints.maxWidth, maxHeight: math.max(0, above ? anchor.dy : constraints.maxHeight - anchor.dy - 8));
+      below ? BoxConstraints(maxWidth: constraints.maxWidth, maxHeight: math.max(0, constraints.maxHeight - anchor.dy - 8)) : constraints.loosen();
 
   @override
   Offset getPositionForChild(Size size, Size child) {

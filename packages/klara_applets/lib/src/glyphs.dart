@@ -3,7 +3,18 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 /// Signs of the applets, drawn as vectors so they take any colour and size.
-enum AppletGlyph { battery, charging, wifi, wifiOff, ethernet, bluetooth, bluetoothOff, sun, speaker, speakerOff, microphone, keyboard, appearance, controlCenter, lock, headphones, device }
+enum AppletGlyph { battery, charging, wifi, wifiOff, ethernet, bluetooth, bluetoothOff, sun, speaker, speakerOff, microphone, keyboard, appearance, controlCenter, lock, headphones, device;
+
+  /// Width for a height of 1.
+  double get aspect => switch (this) {
+        battery || charging => 2.05,
+        wifi || wifiOff => 1.25,
+        speaker || speakerOff => 1.2,
+        keyboard => 1.45,
+        bluetooth || bluetoothOff => 0.7,
+        _ => 1.0,
+      };
+}
 
 class GlyphIcon extends StatelessWidget {
   const GlyphIcon(this.glyph, {super.key, required this.color, this.level = 1, this.size = 15});
@@ -18,17 +29,7 @@ class GlyphIcon extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) {
-    final aspect = switch (glyph) {
-      AppletGlyph.battery || AppletGlyph.charging => 2.05,
-      AppletGlyph.wifi || AppletGlyph.wifiOff => 1.25,
-      AppletGlyph.speaker || AppletGlyph.speakerOff => 1.2,
-      AppletGlyph.keyboard => 1.45,
-      AppletGlyph.bluetooth || AppletGlyph.bluetoothOff => 0.7,
-      _ => 1.0,
-    };
-    return CustomPaint(size: Size(size * aspect, size), painter: _Painter(glyph, color, level));
-  }
+  Widget build(BuildContext context) => CustomPaint(size: Size(size * glyph.aspect, size), painter: _Painter(glyph, color, level));
 }
 
 class _Painter extends CustomPainter {

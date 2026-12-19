@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:dbus/dbus.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'panel.dart';
@@ -69,6 +68,9 @@ abstract interface class Applet implements Listenable {
 
   /// Has a tile in Control Centre.
   bool get hasTile;
+
+  /// The tile takes the whole width (a slider).
+  bool get wideTile;
   bool get inControlCenter;
   set inControlCenter(bool value);
 
@@ -155,6 +157,8 @@ abstract class AppletBase extends ChangeNotifier implements Applet {
   @override
   bool get hasTile => false;
   @override
+  bool get wideTile => false;
+  @override
   bool get inControlCenter => hasTile && pref('control_center', true);
   @override
   set inControlCenter(bool v) => setPref('control_center', v);
@@ -224,6 +228,10 @@ abstract class AppletBase extends ChangeNotifier implements Applet {
   /// The applet's own part of the panel.
   @protected
   Widget buildContent(BuildContext context, VoidCallback close);
+
+  /// The same two as a page of System Settings.
+  (bool, ValueChanged<bool>)? get settingsSwitch => mainSwitch;
+  Widget settingsContent(BuildContext context) => buildContent(context, () {});
 
   @override
   Widget buildPanel(BuildContext context, VoidCallback close) => ListenableBuilder(

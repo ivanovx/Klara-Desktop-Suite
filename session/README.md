@@ -19,6 +19,10 @@ sudo apt install greetd accountsservice
 sudo session/install.sh            # --uninstall маха всичко
 ```
 
+За вида на Qt програмите сглобете Klara с `qt6-base-dev` (и `qtbase5-dev`). Докато
+сесията върви, в `~/.config/gtk-4.0/gtk.css` има ред за libadwaita програмите; ако
+вече имате такъв файл, той остава ваш.
+
 Скриптът **не сменя** текущия екран за вход. Оттук има два пътя:
 
 1. **За проба:** GDM, SDDM и другите вече предлагат „Klara“ в списъка със сесии.

@@ -3,6 +3,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import 'wayland_shell.dart';
+
 /// Sends the on-screen rects of client surfaces to the compositor.
 ///
 /// After every frame it collects the [ClientSurface]s that are live and
@@ -99,6 +101,55 @@ class ClientSurface extends LeafRenderObjectWidget {
       ..liveListenable = live
       ..placeholder = placeholder;
   }
+}
+
+/// Moves or resizes [windowId] when the client hands over a drag of its own
+/// title bar or edge. The compositor gives the pointer to the shell only
+/// then, so a drag that begins on the client is always such a one.
+class ClientDragArea extends StatefulWidget {
+  const ClientDragArea({super.key, required this.shell, required this.windowId, required this.child});
+
+  final WaylandShell shell;
+  final int windowId;
+  final Widget child;
+
+  @override
+  State<ClientDragArea> createState() => _ClientDragAreaState();
+}
+
+class _ClientDragAreaState extends State<ClientDragArea> {
+  Offset _from = Offset.zero, _last = Offset.zero;
+  Rect? _rect;
+
+  void _move(PointerMoveEvent e) {
+    final shell = widget.shell, id = widget.windowId;
+    final side = shell.clientDrag(shell.clientIdOf(id) ?? -1);
+    final start = _rect;
+    if (side == null || start == null) return;
+    if (side == Alignment.center) {
+      shell.moveWindow(id, e.position - _last);
+      _last = e.position;
+    } else {
+      shell.resizeWindow(id, shell.sizeLimits(id).resize(start, side, e.position - _from, top: shell.workArea.top));
+    }
+  }
+
+  void _end() {
+    _rect = null;
+    widget.shell.endClientDrag(widget.shell.clientIdOf(widget.windowId) ?? -1);
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+        onPointerDown: (e) {
+          _from = _last = e.position;
+          _rect = widget.shell.windowById(widget.windowId)?.rect;
+        },
+        onPointerMove: _move,
+        onPointerUp: (_) => _end(),
+        onPointerCancel: (_) => _end(),
+        child: widget.child,
+      );
 }
 
 class RenderClientSurface extends RenderBox {

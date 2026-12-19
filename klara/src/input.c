@@ -35,6 +35,7 @@
 // Grab state that does not need to live in the header.
 static struct wlr_surface *grab_surface;
 static double grab_origin_x, grab_origin_y;
+static bool handed_over; // the press went to a client, the rest to Sora
 static uint8_t key_to_flutter[KEY_MAX + 1];
 
 // Key held down for Sora. Clients repeat keys themselves; Flutter expects the
@@ -133,6 +134,20 @@ static void pointer_to_flutter(struct klara_server *s, uint32_t time) {
 	}
 }
 
+// The client wants its window moved or resized: Sora carries on with the
+// button that is held. Only for the window that was pressed.
+void input_hand_over(struct klara_toplevel *t, const char *method, const char *args) {
+	struct klara_server *s = t->server;
+	if (s->grab != GRAB_CLIENT || !grab_surface || toplevel_of(s, grab_surface) != t) return;
+	s->grab = GRAB_FLUTTER;
+	grab_surface = NULL;
+	handed_over = true;
+	pointer_to_flutter(s, 0);
+	flutter_invoke(s, method, args);
+	s->flutter_buttons = kFlutterPointerButtonMousePrimary;
+	flutter_send_pointer(s, kDown, s->cursor->x, s->cursor->y, s->flutter_buttons, 0, 0);
+}
+
 static void process_motion(struct klara_server *s, uint32_t time) {
 	double x = s->cursor->x, y = s->cursor->y;
 	if (s->grab == GRAB_CLIENT && grab_surface) {
@@ -204,6 +219,8 @@ static void on_button(struct wl_listener *l, void *data) {
 			}
 		} else {
 			s->grab = GRAB_FLUTTER;
+			// A click beside a client's menu closes it.
+			if (wlr_seat_pointer_has_grab(s->seat)) wlr_seat_pointer_end_grab(s->seat);
 			pointer_to_flutter(s, ev->time_msec);
 		}
 	}
@@ -212,6 +229,8 @@ static void on_button(struct wl_listener *l, void *data) {
 	if (s->grab == GRAB_CLIENT) {
 		wlr_seat_pointer_notify_button(s->seat, ev->time_msec, ev->button, ev->state);
 	} else {
+		// Nobody gets this one, but the seat counts the buttons that are down.
+		if (handed_over) wlr_seat_pointer_notify_button(s->seat, ev->time_msec, ev->button, ev->state);
 		int64_t before = s->flutter_buttons;
 		int64_t bit = flutter_button(ev->button);
 		s->flutter_buttons = pressed ? (before | bit) : (before & ~bit);
@@ -222,6 +241,7 @@ static void on_button(struct wl_listener *l, void *data) {
 		flutter_send_pointer(s, phase, x, y, s->flutter_buttons, 0, 0);
 	}
 	if (s->buttons_down == 0) {
+		handed_over = false;
 		s->grab = GRAB_NONE;
 		grab_surface = NULL;
 		process_motion(s, ev->time_msec); // re-evaluate what is under the pointer

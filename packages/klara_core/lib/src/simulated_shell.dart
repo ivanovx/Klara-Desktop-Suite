@@ -26,6 +26,9 @@ class SimulatedShell extends ShellController {
   final List<ShellWindow> _windows = [];
   final Map<String, Timer> _launchTimers = {};
   String _focused = finderAppId;
+
+  /// The window chosen last, while a dialog of it may lie above.
+  int? _chosen;
   String? _exposed;
   bool _exposeActive = false;
   int _nextWindowId = 1;
@@ -42,6 +45,13 @@ class SimulatedShell extends ShellController {
   List<ShellWindow> get windows => List.unmodifiable(_windows);
   @override
   String get focusedAppId => _focused;
+  @override
+  ShellWindow? get focusedWindow {
+    final w = _chosen == null ? null : _byId(_chosen!);
+    if (w != null && w.appId == _focused && !w.minimized && w.space == _space) return w;
+    return _topWindowOf(_focused);
+  }
+
   @override
   String? get exposedAppId => _exposed;
   @override
@@ -164,6 +174,7 @@ class SimulatedShell extends ShellController {
     }
     _exposeActive = false;
     _exposed = null;
+    _chosen = null;
     // Raise all of the app's windows, keeping their relative order.
     final raised = _windows.where((w) => w.appId == appId).toList();
     _windows
@@ -191,9 +202,7 @@ class SimulatedShell extends ShellController {
   void focusWindow(int windowId) {
     final w = _byId(windowId);
     if (w == null) return;
-    _windows
-      ..remove(w)
-      ..add(w);
+    _putOnTop(w);
     _focused = w.appId;
     _space = w.space;
     _exposeActive = false;
@@ -207,6 +216,10 @@ class SimulatedShell extends ShellController {
     if (w == null || w.minimized) return;
     // Like macOS the app stays active after minimizing its window.
     _replace(w.copyWith(minimized: true));
+    // Its dialogs wait in the Dock too, and come back with it.
+    for (final d in _windows.where((d) => parentOf(d.id) == windowId && !d.minimized).toList()) {
+      minimizeWindow(d.id);
+    }
     notifyListeners();
   }
 
@@ -217,8 +230,12 @@ class SimulatedShell extends ShellController {
     _windows.remove(w);
     // A minimized window comes back on the Space you are looking at.
     _windows.add(w.copyWith(minimized: false, space: w.minimized ? _space : w.space));
+    for (final d in _windows.where((d) => parentOf(d.id) == windowId && d.minimized).toList()) {
+      restoreWindow(d.id);
+    }
     if (!w.minimized) _space = w.space;
     _focused = w.appId;
+    _chosen = w.id;
     _exposeActive = false;
     _exposed = null;
     notifyListeners();
@@ -334,7 +351,7 @@ class SimulatedShell extends ShellController {
   @override
   void performMenuAction(String appId, String actionId) {
     if (dispatchToInProcessApp(appId, actionId)) return;
-    final top = _topWindowOf(appId);
+    final top = appId == _focused ? focusedWindow : _topWindowOf(appId);
     switch (actionId) {
       case 'quit':
         quit(appId);
@@ -443,6 +460,7 @@ class SimulatedShell extends ShellController {
 
   int _openWindow(String appId, {String? title, Rect? rect}) {
     final n = _nextWindowId++;
+    _chosen = null;
     final cascade = (n % 8) * 30.0;
     _windows.add(ShellWindow(
       id: n,
@@ -471,10 +489,24 @@ class SimulatedShell extends ShellController {
   void _raise(int windowId) {
     final w = _byId(windowId);
     if (w == null) return;
-    _windows
-      ..remove(w)
-      ..add(w);
+    _putOnTop(w);
     _focused = w.appId;
+  }
+
+  void _putOnTop(ShellWindow w) {
+    _chosen = w.id;
+    final seen = {w.id};
+    void up(ShellWindow w) {
+      _windows
+        ..remove(w)
+        ..add(w);
+      // Its dialogs come along and stay above it.
+      for (final d in _windows.where((d) => parentOf(d.id) == w.id).toList()) {
+        if (seen.add(d.id)) up(d);
+      }
+    }
+
+    up(w);
   }
 
   void _replace(ShellWindow w) {

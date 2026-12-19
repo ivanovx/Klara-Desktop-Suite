@@ -29,11 +29,13 @@ widget-и над слоя с прозорци.
 | `packages/klara_core` | Модели (`AppEntry`, `ShellWindow`, менюта), договорът `ShellController`, `SimulatedShell` за разработка; файлове: `FileEntry`, `FileProvider` (`LocalFileProvider`, `MemoryFileProvider` за тестове) |
 | `packages/klara_ui` | Liquid Glass: `GlassSurface`, `GlassSettings` (Reduce Transparency, прозрачност, тъмно стъкло), `GlassMenuPanel`/`showGlassMenu`, `AppIcon` (freedesktop имена → SVG), `KlaraLogo`, токени |
 | `packages/klara_dock` | Dock: `DockLayout` (чиста математика, с тестове), `Dock`, `DockBounce` |
-| `packages/klara_pane` | Pane: менюта, статус икони, часовник |
+| `packages/klara_pane` | Pane: менюта и мястото на аплетите вдясно |
+| `packages/klara_applets` | Аплетите: договор `Applet`, обща основа `AppletBase`, `AppletHost`, услугите под тях и страниците им в System Settings |
 | `packages/klara_finder` | Finder в процеса на обвивката: `FinderService`, прозорци (Icons / List / Columns / Gallery), живият десктоп, Quick Look |
 | `packages/klara_wayland` | `WaylandShell` (бекенд върху композитора), `ClientSurface` (дупката за клиент), `ClientLayout` (къде са клиентите) |
 | `sora/` | Приложението: тапет, слой с прозорци (Spaces, Exposé), лента със Spaces, сглобяване, глобални клавиши |
-| `klara/` | Композиторът: wlroots + Flutter Embedder API (C, meson) |
+| `klara/` | Композиторът: wlroots + Flutter Embedder API (C, meson); `klara/styles/` е видът на Qt програмите |
+| `style/` | Видът на GTK програмите и скриптът, който включва двата стила за сесията |
 
 ## Dock — поведение
 
@@ -62,10 +64,56 @@ widget-и над слоя с прозорци.
   посочването на друго заглавие го превключва. Повторен клик, клик извън менюто
   или Esc го затварят.
 - Клавиатура: ↑/↓ местят избора, Enter избира, ←/→ минават към съседното меню.
-- Вдясно: батерия, Wi‑Fi, Control Center, Focus (всяко със собствено меню) и
-  часовник, който се обновява точно на минутата.
+- Вдясно са аплетите (виж по-долу). Натискане отваря панела на аплета, колелцето
+  отива при него (сила на звука, яркост, език), десен клик предлага да се
+  скрие, а влачене със Super го мести или го маха от панела.
 - Адаптивност: прозрачен панел и цвят на текста според яркостта на тапета.
   При Reduce Transparency панелът става плътен.
+
+## Аплети
+
+Три нива, в `packages/klara_applets`:
+
+1. **`Applet`** е интерфейсът. Pane, Control Centre и System Settings знаят
+   само него: икона, панел, плочка, „има ли го хардуерът“, „активен ли е“.
+2. **`AppletBase`** е общото поведение: настройки (`pref`/`setPref`), следене на
+   услуга, `run()` (грешката се показва с думи в панела), рамка с заглавие,
+   ключ и път към настройките, отваряне и затваряне.
+3. **Аплетът** добавя само своето. Най-малкият има `id`, `name`, `buildIcon` и
+   `buildContent`.
+
+`AppletHost` държи реда, видимостта (Always / When Active / Don't Show) и
+настройките в `~/.config/klara/applets.json`. `KlaraApplets` сглобява
+стандартните. Нов аплет се добавя в списъка там и веднага е в Pane и в
+System Settings → Menu Bar.
+
+| Аплет | Откъде идват данните |
+|---|---|
+| Wi-Fi | NetworkManager (D-Bus) |
+| Bluetooth | BlueZ (D-Bus), с агент за сдвояване |
+| Display | `/sys/class/backlight`, запис през logind |
+| Sound | родният протокол на PulseAudio, който PipeWire също говори |
+| Battery | UPower, без него `/sys/class/power_supply`; режимите са от power-profiles-daemon |
+| Input Sources | композиторът (xkb) |
+| Date & Time | часовникът и `timedate1`; имената на дни и месеци са от `intl` |
+| Appearance, Control Centre | самата Sora |
+
+Аплетите говорят направо със системните услуги, не през `ttbusd`. Аплет без
+услуга или хардуер не се показва в Pane, а System Settings казва защо го няма.
+`BusMirror` държи живо копие на обектите на една D-Bus услуга и се оправя, ако
+тя спре и тръгне отново. `lib/fakes.dart` има фалшиви NetworkManager и BlueZ за
+тестове.
+
+**Клавиатура.** `KeyboardService` пази до 4 подредби (толкова носи
+протоколът), клавиша за смяна, Caps Lock, повторението и по желание отделен
+език за всеки прозорец (`~/.config/klara/keyboard.json`). Без файл започва с
+`/etc/default/keyboard`. Смяната става в xkb, затова важи и за клиентите.
+При кирилица бързите клавиши остават по латинската буква на клавиша.
+Екраните за вход и заключване показват езика.
+
+**Граници.** Няма известия, затова няма и аплет „Не безпокойте“. Няма мрежи с
+фирмен вход (802.1X), VPN и яркост на външни монитори. Текстовете на Klara са
+само на английски.
 
 ## Прозорци — поведение и анимации
 
@@ -91,7 +139,8 @@ widget-и над слоя с прозорци.
 - **Zoom** (двоен клик на заглавната лента, ⌥ + зелен бутон или
   Window → Zoom): прозорецът запълва работната площ между Pane и Dock.
 - **Fullscreen** (зелен бутон или View → Enter Full Screen): Pane и Dock се
-  скриват и се показват при докосване на горния или долния ръб на екрана.
+  скриват и се показват при докосване на горния или долния ръб на екрана. Под
+  Pane слиза и заглавната лента на клиента.
 - **Resize** от ръбовете и ъглите, с минимален размер. Прозорецът не може да
   влезе под Pane.
 
@@ -193,7 +242,8 @@ Finder работи в процеса на обвивката, но прозор
 да се вижда клиент, Sora рисува напълно прозрачни пиксели (`ClientSurface`,
 `BlendMode.clear`). Композиторът поставя клиента отдолу на същото място.
 Заоблените ъгли, Dock над прозорец и прозорците един над друг излизат
-наготово, защото Sora рисува всичко над клиента.
+наготово, защото Sora рисува всичко над клиента. Изключение: вижте
+„Ограничения“ за ъглите на клиент над друг клиент.
 
 **Вход.**
 
@@ -202,7 +252,7 @@ Finder работи в процеса на обвивката, но прозор
   Докато бутонът е натиснат, всичко отива там, където е започнало. Sora
   винаги получава hover, за да работят ефектите на Dock.
 - *Клавиатура:* отива при клиента, който Sora е посочила с `focus`, иначе
-  при Sora. Клавишите на обвивката (Ctrl+стрелки, F3, Ctrl+Shift+T/D) винаги
+  при Sora. Клавишите на обвивката (Ctrl+стрелки, F3, Ctrl+Shift+T/D, звук и яркост) винаги
   отиват при Sora. Ctrl+Alt+Backspace спира Klara. Клавишите стигат до Flutter
   като GTK-съвместими `flutter/keyevent` съобщения.
 
@@ -210,8 +260,8 @@ Finder работи в процеса на обвивката, но прозор
 
 | Посока | Методи |
 |---|---|
-| Klara → Sora | `map {id, appId, title, width, height, pid}`, `unmap`, `title`, `geometry` (клиентът сам смени размера), `activate` (клик в клиент), `requestMaximize/Fullscreen/Minimize` |
-| Sora → Klara | `hello` → размер на екрана, `layout {windows:[{id,x,y,w,h}]}` (отдолу нагоре; клиент извън списъка се скрива), `configure {id,width,height}`, `state {id,maximized,fullscreen}`, `focus {id|null}`, `close`, `quit` |
+| Klara → Sora | `map {id, appId, title, width, height, pid, parent, ownTitle, minWidth…maxHeight}`, `frame {id, ownTitle}`, `limits`, `unmap`, `title`, `geometry` (клиентът сам смени размера), `activate` (клик в клиент), `requestMaximize/Fullscreen {id, on}`, `requestMinimize`, `requestMove`, `requestResize {id,x,y}`, `keyboardGroup {group}` (клавиш смени езика) |
+| Sora → Klara | `hello` → размер на екрана, `layout {windows:[{id,x,y,w,h}]}` (отдолу нагоре; клиент извън списъка се скрива), `configure {id,width,height}`, `state {id,maximized,fullscreen}`, `focus {id|null}`, `close`, `quit`, `keyboard {layouts,variants,options,rate,delay}` → `{ok,group}`, `keyboardGroup {group}` |
 
 **WaylandShell** наследява `SimulatedShell`: Finder и приложенията без
 `AppEntry.exec` работят както преди. Клиентът става `ShellWindow` с
@@ -232,15 +282,59 @@ Finder работи в процеса на обвивката, но прозор
 
 - Genie, Exposé и миниатюрите все още не показват съдържанието на клиента.
   Нужни са external textures.
+- Когато клиент лежи над друг клиент, в заоблените му ъгли прозират
+  собствените му прави ъгли, а не прозорецът отдолу. И за това трябват textures.
 - Софтуерен renderer и само един изход.
 - Няма layer-shell, X11 (Xwayland) и scale ≠ 1.
 - Ръбовете за resize над клиент работят, защото Sora рисува там alpha 1/255.
+
+### Прозорците на GTK и Qt програмите
+
+Прозорецът има **една** заглавна лента:
+
+| Програма | Кой рисува лентата |
+|---|---|
+| Qt, GTK прозорец без header bar, всяка, която не каже друго | Sora |
+| GTK header bar, libadwaita, браузъри, Qt без рамка | самата програма |
+
+- *Как се разбира:* програмата казва с `xdg-decoration` или с протокола на KDE
+  (`org_kde_kwin_server_decoration`, него ползва GTK). Ако мълчи, но е
+  нарисувала сянка около прозореца, лентата е нейна. `ownTitle` носи отговора.
+- *Когато лентата е нейна:* ъглите, сянката и ръбовете за resize пак са на Sora.
+  Щом програмата поиска да бъде местена (`requestMove`), Klara дава натиснатия
+  бутон на Sora и тя движи прозореца (`ClientDragArea`).
+- *Граници на размера:* идват от програмата. При непроменим размер няма ръбове
+  и зеленият бутон е сив.
+- *Диалози:* появяват се над прозореца си, остават над него и отиват в Dock
+  заедно с него.
+- *Fullscreen:* клиентът получава целия екран.
+- *Менюта:* Klara ги обръща или мести, за да не излизат от екрана. Клик
+  встрани ги затваря.
+
+**Видът вътре в прозореца** (`style/klara-style.sh`, пуска се от `klara-session`
+и `run-nested.sh`). Важи само за програмите, пуснати в Klara:
+
+| Програми | Как |
+|---|---|
+| GTK 3, GTK 4 | тема `Klara` (`style/data/themes/Klara`) върху вградената Adwaita, светла и тъмна |
+| libadwaita | не приема теми: `style/libadwaita.css` през `~/.config/gtk-4.0/gtk.css`. Файлът се създава само ако няма друг и се маха при изход |
+| Qt 5, Qt 6 | плъгин `klara/styles/klarastyle.cpp` върху Fusion. Сглобява се за всеки Qt с файлове за разработка (`qt6-base-dev`, `qtbase5-dev`) |
+
+Темата и местата на бутоните се избират през слой на dconf под настройките на
+човека (`style/dconf/`). Двата ключа са заключени: в Klara важат нашите, а
+избраното за друг десктоп не се променя. Шрифтът е само предложение. След
+промяна в `style/dconf/keys` файлът `klara.db` се прави наново от временна папка
+с `keys` и `locks/`: `dconf compile style/dconf/klara.db <папка>`.
+
+Flatpak и Snap програмите не виждат темата и плъгина; рамката на прозореца
+работи и при тях. Qt Quick програмите със свой вид също запазват своя.
 
 ### Сглобяване и пускане (Ubuntu / WSLg)
 
 ```sh
 sudo apt install build-essential meson ninja-build pkg-config libwlroots-dev \
   libwayland-dev wayland-protocols libxkbcommon-dev libpixman-1-dev libdrm-dev
+sudo apt install qt6-base-dev qtbase5-dev  # по желание: видът на Qt програмите
 klara/tools/fetch-engine.sh            # libflutter_engine.so + icudtl.dat за версията на Flutter
 meson setup klara/build klara && ninja -C klara/build && meson test -C klara/build
 (cd sora && flutter build bundle --debug)
@@ -329,8 +423,7 @@ Widgets и оркестрацията на AppImage (инсталиране с d
 
 ## Следващи стъпки
 
-1. Да се показват етикетите на работещите приложения в Control Center и в
-   истински System Settings (вместо dev клавишите Ctrl+Shift+T/D).
+1. ~~Истински Control Centre и System Settings.~~ Готово, виж „Аплети“.
 2. ~~Запис във Finder и AppImage.~~ Готово.
 3. Impeller fragment shader за Liquid Glass върху кеширан тапет (вместо
    `BackdropFilter`).

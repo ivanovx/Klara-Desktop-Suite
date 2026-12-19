@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:xml/xml.dart';
@@ -195,7 +194,7 @@ class KeyboardService extends ChangeNotifier {
   bool _load() {
     try {
       final m = jsonDecode(_file.readAsStringSync()) as Map;
-      final s = [for (final x in m['sources'] as List) ?InputSource.fromJson(x)];
+      final s = [for (final x in m['sources'] as List) InputSource.fromJson(x)].nonNulls.toList();
       if (s.isEmpty) return false;
       _sources = s.take(maxSources).toList();
       _active = ((m['active'] as num?)?.toInt() ?? 0).clamp(0, _sources.length - 1);
@@ -251,8 +250,7 @@ class KeyboardService extends ChangeNotifier {
 
   /// Every layout this computer knows, by name.
   Future<List<InputSource>> catalog() => _catalog ??= () async {
-        final path = xkbRules;
-        final all = await Isolate.run(() => parseCatalog(File(path)));
+        final all = await compute(_parseAt, xkbRules);
         // Sources from the system's file came without a name.
         var named = false;
         final s = [
@@ -268,6 +266,8 @@ class KeyboardService extends ChangeNotifier {
         }
         return all;
       }();
+
+  static List<InputSource> _parseAt(String path) => parseCatalog(File(path));
 
   static List<InputSource> parseCatalog(File f) {
     final String text;

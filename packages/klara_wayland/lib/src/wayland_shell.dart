@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_pod/klara_pod.dart';
@@ -9,8 +11,28 @@ import 'package:klara_pod/klara_pod.dart';
 import 'client_surface.dart';
 
 /// Height of the server-side chrome above a client's content: the 52 px
-/// title bar plus its 1 px divider (see Sora's `SimWindow`).
+/// title bar plus its 1 px divider (see Sora's `SimWindow`). None in
+/// fullscreen and for a client that draws its own title bar.
 const double kClientTitleBarHeight = 53;
+
+/// What a client told about its window.
+class _Client {
+  bool ownTitle = false;
+  int? parent;
+  Size min = Size.zero;
+
+  /// 0 = no limit.
+  Size max = Size.zero;
+
+  /// Edge or corner of a resize the client began, centre for a move.
+  Alignment? drag;
+
+  void readLimits(Map<String, Object?> a) {
+    double n(String k) => (a[k] as num?)?.toDouble() ?? 0;
+    min = Size(n('minWidth'), n('minHeight'));
+    max = Size(n('maxWidth'), n('maxHeight'));
+  }
+}
 
 /// [ShellController] backed by the Klara compositor.
 ///
@@ -59,6 +81,7 @@ class WaylandShell extends SimulatedShell {
 
   final Map<int, int> _clientToWindow = {};
   final Map<int, int> _windowToClient = {};
+  final Map<int, _Client> _clients = {};
 
   /// Content size last asked for with `configure`, and when.
   final Map<int, Size> _requested = {};
@@ -75,6 +98,37 @@ class WaylandShell extends SimulatedShell {
 
   bool isClientWindow(int windowId) => _windowToClient.containsKey(windowId);
 
+  _Client? _clientOf(int windowId) => _clients[_windowToClient[windowId]];
+
+  @override
+  bool hasOwnTitleBar(int windowId) => _clientOf(windowId)?.ownTitle ?? false;
+
+  @override
+  int? parentOf(int windowId) => _clientToWindow[_clientOf(windowId)?.parent];
+
+  @override
+  SizeLimits sizeLimits(int windowId) {
+    final c = _clientOf(windowId);
+    if (c == null) return super.sizeLimits(windowId);
+    final bar = c.ownTitle ? 0.0 : kClientTitleBarHeight;
+    final minW = math.max(c.min.width, 160.0), minH = math.max(c.min.height, 60.0);
+    return SizeLimits(
+      min: Size(minW, minH + bar),
+      max: Size(c.max.width <= 0 ? double.infinity : math.max(minW, c.max.width),
+          c.max.height <= 0 ? double.infinity : math.max(minH, c.max.height) + bar),
+    );
+  }
+
+  /// Height of the shell's title bar above the content of [w]. A client that
+  /// fills the screen gets all of it.
+  double _barOf(ShellWindow w) => w.fullscreen || hasOwnTitleBar(w.id) ? 0 : kClientTitleBarHeight;
+
+  /// The drag a client gave to the shell ([Alignment.center]: move the
+  /// window, else the edge that is pulled), until [endClientDrag].
+  Alignment? clientDrag(int clientId) => _clients[clientId]?.drag;
+
+  void endClientDrag(int clientId) => _clients[clientId]?.drag = null;
+
   // ── compositor → shell ───────────────────────────────────────────────────
 
   Future<void> _hello() async {
@@ -83,6 +137,30 @@ class WaylandShell extends SimulatedShell {
       layout.invalidate();
     } on MissingPluginException {
       debugPrint('[WaylandShell] not running under Klara');
+    }
+  }
+
+  // ── keyboard ─────────────────────────────────────────────────────────────
+
+  /// A key switched to another of the layouts.
+  void Function(int group)? onKeyboardGroup;
+
+  /// Layouts, options and repeat for every keyboard. False when xkb does not
+  /// know the layout; the keyboard then stays as it was.
+  Future<bool> configureKeyboard({required String layouts, required String variants, required String options, required int rate, required int delay}) =>
+      sendKeyboard(_channel, layouts: layouts, variants: variants, options: options, rate: rate, delay: delay);
+
+  Future<void> selectKeyboardGroup(int group) async => _invoke('keyboardGroup', {'group': group});
+
+  /// For the login screen, which has no shell.
+  static Future<bool> sendKeyboard(MethodChannel channel, {required String layouts, required String variants, required String options, required int rate, required int delay}) async {
+    try {
+      final r = await channel.invokeMethod<Object?>('keyboard', {'layouts': layouts, 'variants': variants, 'options': options, 'rate': rate, 'delay': delay});
+      return r is Map && r['ok'] == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
     }
   }
 
@@ -96,6 +174,8 @@ class WaylandShell extends SimulatedShell {
         _unmap(id);
       case 'idle':
         onIdle?.call();
+      case 'keyboardGroup':
+        onKeyboardGroup?.call((a['group'] as num).toInt());
       case 'title':
         final w = _windowToClientInverse(id);
         if (w != null) setWindowTitle(w, (a['title'] as String?) ?? '');
@@ -105,11 +185,20 @@ class WaylandShell extends SimulatedShell {
         final w = _windowToClientInverse(id);
         if (w != null) focusWindow(w);
       case 'requestMaximize':
-        final w = _windowToClientInverse(id);
-        if (w != null) toggleZoom(w);
+        final w = windowById(_windowToClientInverse(id) ?? -1);
+        if (w != null && a['on'] != w.zoomed) toggleZoom(w.id);
       case 'requestFullscreen':
-        final w = _windowToClientInverse(id);
-        if (w != null) toggleFullscreen(w);
+        final w = windowById(_windowToClientInverse(id) ?? -1);
+        if (w != null && a['on'] != w.fullscreen) toggleFullscreen(w.id);
+      case 'requestMove':
+        _clients[id]?.drag = Alignment.center;
+      case 'requestResize':
+        _clients[id]?.drag = Alignment((a['x'] as num).toDouble(), (a['y'] as num).toDouble());
+      case 'limits':
+        _clients[id]?.readLimits(a);
+        notifyListeners();
+      case 'frame':
+        _frame(id, a['ownTitle'] == true);
       case 'requestMinimize':
         final w = _windowToClientInverse(id);
         if (w != null) minimizeWindow(w);
@@ -149,22 +238,38 @@ class WaylandShell extends SimulatedShell {
     var h = (a['height'] as num?)?.toDouble() ?? 0;
     // What the client has now; a different size gets a configure.
     final committed = Size(w, h);
+    final client = _Client()
+      ..ownTitle = a['ownTitle'] == true
+      ..parent = (a['parent'] as num?)?.toInt()
+      ..readLimits(a);
+    final bar = client.ownTitle ? 0.0 : kClientTitleBarHeight;
     if (w <= 0 || h <= 0) {
       w = 760;
       h = 470;
     }
     final area = workArea;
-    final size = Size(w, h + kClientTitleBarHeight);
-    final cascade = (_clientToWindow.length % 8) * 30.0;
-    final rect = Rect.fromLTWH(
-      (area.center.dx - size.width / 2 + cascade).clamp(area.left, area.right - 100),
-      (area.top + (area.height - size.height) / 3 + cascade).clamp(area.top, area.bottom - 60),
-      size.width,
-      size.height,
+    // No larger than the free part of the screen, if the client can shrink.
+    final size = Size(
+      math.max(math.min(w, area.width), client.min.width),
+      math.max(math.min(h + bar, area.height), client.min.height + bar),
     );
+    // A dialog appears over its window, the rest one beside the other.
+    final over = windowById(_clientToWindow[client.parent] ?? -1)?.rect;
+    final cascade = over != null ? 0.0 : (_clientToWindow.length % 8) * 30.0;
+    final x = over != null ? over.center.dx - size.width / 2 : area.center.dx - size.width / 2 + cascade;
+    final y = over != null
+        ? over.top + math.max(0, (over.height - size.height) / 3)
+        : area.top + (area.height - size.height) / 3 + cascade;
+    double fit(double v, double lo, double hi) => math.max(lo, math.min(v, hi));
+    final rect = Offset(
+          fit(x, area.left, over != null ? area.right - size.width : area.right - 100),
+          fit(y, area.top, over != null ? area.bottom - size.height : area.bottom - 60),
+        ) &
+        size;
     // Register the mapping first: openWindow notifies listeners.
     final windowId = nextWindowId;
     _clientToWindow[clientId] = windowId;
+    _clients[clientId] = client;
     _windowToClient[windowId] = clientId;
     _requested[clientId] = committed;
     // Its first window ends the bounce.
@@ -183,6 +288,7 @@ class WaylandShell extends SimulatedShell {
     _windowToClient.remove(windowId);
     final appId = windowById(windowId)?.appId;
     super.closeWindow(windowId);
+    _clients.remove(clientId);
     if (appId != null && _podApps.containsKey(appId)) {
       pods?.windowClosed(windowId);
       _finishQuit(appId);
@@ -197,6 +303,15 @@ class WaylandShell extends SimulatedShell {
     }
   }
 
+  /// The client takes over its title bar or leaves it to the shell. The
+  /// window keeps its size, its content changes.
+  void _frame(int clientId, bool ownTitle) {
+    final c = _clients[clientId];
+    if (c == null || c.ownTitle == ownTitle) return;
+    c.ownTitle = ownTitle;
+    notifyListeners();
+  }
+
   void _geometry(int clientId, double cw, double ch) {
     final windowId = _clientToWindow[clientId];
     final w = windowId == null ? null : windowById(windowId);
@@ -205,7 +320,8 @@ class WaylandShell extends SimulatedShell {
     // only adopt sizes the client chose on its own (min/max, fixed size).
     final at = _requestedAt[clientId];
     if (at != null && DateTime.now().difference(at) < const Duration(milliseconds: 400)) return;
-    final want = Size(cw, ch + kClientTitleBarHeight);
+    if (w.fullscreen) return;
+    final want = Size(cw, ch + _barOf(w));
     if ((w.rect.size.width - want.width).abs() < 1 && (w.rect.size.height - want.height).abs() < 1) return;
     _requested[clientId] = Size(cw, ch);
     updateWindow(w.copyWith(rect: w.rect.topLeft & want));
@@ -242,7 +358,7 @@ class WaylandShell extends SimulatedShell {
     for (final w in windows) {
       final c = _windowToClient[w.id];
       if (c == null) continue;
-      final content = Size(w.rect.width, w.rect.height - kClientTitleBarHeight);
+      final content = Size(w.rect.width, w.rect.height - _barOf(w));
       final last = _requested[c];
       if (content.width >= 1 && content.height >= 1 &&
           (last == null || (last.width - content.width).abs() >= 1 || (last.height - content.height).abs() >= 1)) {
@@ -258,7 +374,7 @@ class WaylandShell extends SimulatedShell {
     }
     int? focus;
     if (!shellTakesKeyboard) {
-      final top = topWindowOf(focusedAppId);
+      final top = focusedWindow;
       if (top != null) focus = _windowToClient[top.id];
     }
     if (focus != _sentFocus) {

@@ -122,14 +122,19 @@ struct klara_toplevel {
 	bool mapped;
 	bool placed;     // Sora reported a rect for it in the last layout
 	int width, height; // last committed size
+	int x, y;          // where Sora put it
+	bool own_title;    // the client draws its title bar itself
+	struct { int min_w, min_h, max_w, max_h; } limits; // 0 = none
+	struct wlr_xdg_toplevel_decoration_v1 *deco; // NULL if it never asked
 	struct wl_listener map, unmap, destroy, commit, new_popup,
 		request_move, request_resize, request_maximize, request_fullscreen,
-		request_minimize, set_title, set_app_id;
+		request_minimize, set_title, set_app_id, deco_mode, deco_destroy;
 };
 
 struct klara_popup {
+	struct klara_server *server;
 	struct wlr_xdg_popup *xdg;
-	struct wl_listener commit, destroy;
+	struct wl_listener commit, reposition, destroy;
 };
 
 struct klara_keyboard {
@@ -169,6 +174,8 @@ void input_init(struct klara_server *server);
 void input_set_idle_timeout(struct klara_server *server, int64_t ms);
 // Takes pointer and keyboard away from clients.
 void input_release_clients(struct klara_server *server);
+// Gives a drag that began on a client to Sora, after telling it why.
+void input_hand_over(struct klara_toplevel *t, const char *method, const char *args);
 void input_set_cursor(struct klara_server *server, const char *name);
 // Layouts, options and repeat for all keyboards, now and later. False and no
 // change when xkb does not know such a layout.

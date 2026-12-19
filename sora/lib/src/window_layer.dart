@@ -40,6 +40,10 @@ class _Tracked {
   final ValueNotifier<bool> live = ValueNotifier(false);
   _Phase phase = _Phase.normal;
 
+  /// Of a client window; kept while it fades out after the client is gone.
+  Widget? body;
+  bool ownTitleBar = false;
+
   /// Dock tile rect captured when a restore starts: the thumbnail leaves the
   /// Dock immediately, but the window must still grow out of where it was.
   Rect? frozenTarget;
@@ -74,6 +78,7 @@ class WindowLayer extends StatefulWidget {
     this.contents = const {},
     this.exposeInsets = _defaultInsets,
     this.clientBody,
+    this.revealTitle = false,
   });
 
   final ShellController shell;
@@ -89,6 +94,9 @@ class WindowLayer extends StatefulWidget {
   /// bar), or null for other windows. [live] says when the client itself may
   /// be shown instead of a placeholder.
   final Widget? Function(ShellWindow window, ValueListenable<bool> live)? clientBody;
+
+  /// Show the title bar of a client in fullscreen.
+  final bool revealTitle;
 
   static EdgeInsets _defaultInsets(bool missionControl) => const EdgeInsets.all(48);
 
@@ -352,8 +360,7 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
 
   Widget _buildLayer(BuildContext context, Size size) {
     final shell = widget.shell;
-    final visible = shell.spaceWindows.where((w) => !w.minimized).toList();
-    final topId = visible.isEmpty ? null : visible.last.id;
+    final focusedId = shell.focusedWindow?.id;
     final space = _space.value;
     final e = _expose.value;
     final exposing = e > 0.001 && _exposeIds.isNotEmpty;
@@ -410,10 +417,14 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
         case _Phase.normal:
         case _Phase.capturing:
         case _Phase.closing:
-          final focused = id == topId && shell.focusedAppId == t.window.appId;
+          final focused = id == focusedId;
           final slot = targets[id];
           final dimOut = exposing && slot == null ? (1 - e).clamp(0.0, 1.0) : 1.0;
           final content = widget.contents[t.window.appId];
+          if (t.phase != _Phase.closing) {
+            t.body = widget.clientBody?.call(t.window, t.live);
+            t.ownTitleBar = shell.hasOwnTitleBar(id);
+          }
           children.add(AnimatedBuilder(
             key: ValueKey(id),
             animation: Listenable.merge([t.appear, t.geometry]),
@@ -456,7 +467,9 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
                 focused: focused,
                 shell: shell,
                 content: content,
-                body: widget.clientBody?.call(t.window, t.live),
+                body: t.body,
+                ownTitleBar: t.ownTitleBar,
+                revealTitle: widget.revealTitle,
               ),
             ),
           ));

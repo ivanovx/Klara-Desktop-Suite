@@ -372,8 +372,6 @@ void flutter_send_key(struct klara_server *s, struct wlr_keyboard *kb, uint32_t 
 	if (!s->engine || !kb->xkb_state) return;
 	uint32_t xkb_code = keycode + 8;
 	xkb_keysym_t sym = xkb_state_key_get_one_sym(kb->xkb_state, xkb_code);
-	uint32_t cp = xkb_state_key_get_utf32(kb->xkb_state, xkb_code);
-	if (cp < 0x20 || cp == 0x7f) cp = 0;
 	// GTK modifier mask, state *before* this event (wlroots updates the
 	// XKB state after emitting the key signal).
 	struct { const char *name; int bit; } mods[] = {
@@ -386,11 +384,12 @@ void flutter_send_key(struct klara_server *s, struct wlr_keyboard *kb, uint32_t 
 			mask |= mods[i].bit;
 	if ((mask & (1 << 2 | 1 << 3 | 1 << 26)) && xkb_keysym_to_utf32(sym) >= 0x80) {
 		xkb_keysym_t latin = latin_sym(kb->keymap, xkb_code, mask & 1);
-		if (latin) {
-			sym = latin;
-			if (cp) cp = xkb_keysym_to_utf32(latin);
-		}
+		if (latin) sym = latin;
 	}
+	// The character of the key itself, not the control character Ctrl makes
+	// of it: Flutter knows letter keys by it.
+	uint32_t cp = xkb_keysym_to_utf32(sym);
+	if (cp < 0x20 || cp == 0x7f) cp = 0;
 	struct jbuf b = {0};
 	jbuf_printf(&b,
 		"{\"type\":\"%s\",\"keymap\":\"linux\",\"toolkit\":\"gtk\",\"scanCode\":%u,"

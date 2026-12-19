@@ -1,0 +1,262 @@
+/* Laid over GTK's own Adwaita, so a widget not named here still works.
+   Colours come from gtk.css or gtk-dark.css. */
+
+* { -gtk-icon-shadow: none; text-shadow: none; }
+
+.background, .background:backdrop, dialog, messagedialog { background-color: @k_bg; color: @k_text; }
+label:disabled, label:disabled:backdrop { color: @k_off; }
+.view, .view:backdrop, iconview, textview text, textview text:backdrop { background-color: @k_base; color: @k_text; }
+label selection, entry selection, .view:selected, .view:selected:focus, .view:selected:backdrop,
+treeview.view:selected, treeview.view:selected:focus, treeview.view:selected:backdrop,
+textview text selection, textview text selection:focus, textview text selection:backdrop,
+row:selected, row:selected:backdrop, flowbox flowboxchild:selected, iconview:selected, iconview:selected:focus,
+calendar:selected { background-color: @k_accent; color: #ffffff; }
+row { border-radius: 0; }
+row:selected label, row:selected:backdrop label, row:selected image { color: #ffffff; }
+row.activatable:hover:not(:selected) { background-color: @k_fill; }
+
+/* ── windows ──
+   Corners, shadow and the grips along the edges are the shell's. Menus are
+   not windows for the shell and keep theirs. */
+decoration, decoration:backdrop, .csd decoration, .solid-csd decoration, .maximized decoration,
+messagedialog.csd decoration, dialog.csd decoration, window.csd > decoration {
+  margin: 0; border: none; border-radius: 0; box-shadow: none; background: none;
+}
+.csd.popup decoration {
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22), 0 0 0 1px @k_edge;
+}
+tooltip.csd decoration, tooltip decoration { border-radius: 6px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); }
+
+headerbar, .titlebar:not(headerbar), headerbar:backdrop, .titlebar:backdrop:not(headerbar),
+.csd:not(.popup) headerbar:first-child, .csd .titlebar {
+  min-height: 52px; padding: 0 12px 0 16px;
+  background: @k_bar; border-color: @k_line; border-radius: 0; box-shadow: none;
+}
+headerbar .title, .titlebar .title { font-weight: 600; color: @k_text; }
+headerbar .subtitle, .titlebar .subtitle { color: @k_dim; }
+headerbar:backdrop .title, .titlebar:backdrop .title { color: @k_off; }
+headerbar separator.titlebutton, .titlebar separator.titlebutton { min-width: 0; margin: 0 2px; background: none; }
+headerbar.default-decoration, .titlebar.default-decoration:not(headerbar) { min-height: 52px; padding: 0 16px; }
+
+/* Close, minimize, zoom: as TrafficLights in klara_ui. */
+headerbar button.titlebutton:not(.appmenu), .titlebar button.titlebutton:not(.appmenu),
+headerbar.default-decoration button.titlebutton:not(.appmenu) {
+  min-width: 12px; min-height: 12px; margin: 0 1px; padding: 0;
+  border: 0.5px solid rgba(0, 0, 0, 0.12); border-radius: 100%;
+  background: none; background-color: @k_light_off; box-shadow: none; outline: none;
+  color: transparent; -gtk-icon-transform: scale(0.6);
+  transition: none;
+}
+/* The icon would keep the button at 16 px. */
+headerbar button.titlebutton image, .titlebar button.titlebutton image { margin: -2px; }
+headerbar button.titlebutton.close, .titlebar button.titlebutton.close { background-color: #ff5f57; }
+headerbar button.titlebutton.minimize, .titlebar button.titlebutton.minimize { background-color: #febc2e; }
+headerbar button.titlebutton.maximize, .titlebar button.titlebutton.maximize { background-color: #28c840; }
+headerbar button.titlebutton:hover, .titlebar button.titlebutton:hover { color: rgba(0, 0, 0, 0.62); }
+headerbar button.titlebutton:active, .titlebar button.titlebutton:active { box-shadow: inset 0 0 0 10px rgba(0, 0, 0, 0.18); }
+headerbar button.titlebutton:backdrop:not(:hover), .titlebar button.titlebutton:backdrop:not(:hover),
+headerbar button.titlebutton:disabled, .titlebar button.titlebutton:disabled { background-color: @k_light_off; }
+
+/* ── buttons ── */
+button, button:backdrop, button.combo, notebook > header > tabs > arrow {
+  min-height: 20px; padding: 3px 11px;
+  border: none; border-radius: 6px;
+  background: @k_button; color: @k_text;
+  box-shadow: 0 0 0 0.5px @k_edge, 0 1px 1.5px rgba(0, 0, 0, 0.12);
+  outline-color: alpha(@k_accent, 0.5); outline-style: solid; outline-width: 3px; outline-offset: -1px;
+  -gtk-outline-radius: 7px;
+}
+button { margin: 1px; }
+button.image-button { padding: 3px 7px; }
+button:hover { background: @k_button; }
+button:active { background: @k_button_press; }
+button:checked, button:checked:backdrop { background: @k_button_press; color: @k_accent; }
+button:disabled, button:disabled:backdrop { background: alpha(@k_button, 0.5); color: @k_off; box-shadow: 0 0 0 0.5px @k_line; }
+button.suggested-action, button.suggested-action:hover, button.default, button.default:hover {
+  background: @k_accent; color: #ffffff; box-shadow: 0 1px 1.5px rgba(0, 0, 0, 0.16);
+}
+button.suggested-action:active { background: @k_accent_press; }
+button.suggested-action:backdrop { background: @k_button; color: @k_text; box-shadow: 0 0 0 0.5px @k_edge; }
+button.suggested-action:disabled { background: alpha(@k_accent, 0.35); color: rgba(255, 255, 255, 0.8); }
+button.destructive-action, button.destructive-action:hover { background: @k_button; color: #ff3b30; }
+button.destructive-action:active { background: @k_button_press; }
+button.flat, button.flat:backdrop, button.flat:disabled, button.sidebar-button, toolbar button, toolbar button:backdrop,
+headerbar button:not(.titlebutton):not(.suggested-action):not(.destructive-action):not(.text-button),
+.titlebar:not(headerbar) button:not(.titlebutton):not(.suggested-action):not(.destructive-action):not(.text-button) {
+  background: none; box-shadow: none;
+}
+button.flat:hover, toolbar button:hover,
+headerbar button:not(.titlebutton):not(.suggested-action):not(.destructive-action):not(.text-button):hover { background: @k_fill; }
+button.flat:active, button.flat:checked, toolbar button:active, toolbar button:checked,
+headerbar button:not(.titlebutton):not(.suggested-action):not(.destructive-action):not(.text-button):active,
+headerbar button:not(.titlebutton):not(.suggested-action):not(.destructive-action):not(.text-button):checked { background: @k_fill_more; color: @k_text; }
+button.link, button.link:hover, button.link:active { background: none; box-shadow: none; color: @k_accent; }
+button.circular { border-radius: 100%; padding: 4px; }
+.linked:not(.vertical) > button { border-radius: 0; margin: 1px 0; }
+.linked:not(.vertical) > button:first-child, .linked:not(.vertical) > combobox:first-child > box > button.combo { border-radius: 6px 0 0 6px; }
+.linked:not(.vertical) > button:last-child, .linked:not(.vertical) > combobox:last-child > box > button.combo { border-radius: 0 6px 6px 0; }
+.linked:not(.vertical) > button:only-child { border-radius: 6px; }
+.linked.vertical > button { border-radius: 0; margin: 0 1px; }
+.linked.vertical > button:first-child { border-radius: 6px 6px 0 0; }
+.linked.vertical > button:last-child { border-radius: 0 0 6px 6px; }
+stackswitcher.linked { background: @k_fill; border-radius: 7px; padding: 1px; }
+headerbar stackswitcher > button, stackswitcher > button, .titlebar stackswitcher > button {
+  background: none; box-shadow: none; border-radius: 6px; margin: 1px; min-width: 70px;
+}
+headerbar stackswitcher.linked > button.text-button:checked, stackswitcher.linked > button:checked, stackswitcher.linked > button:checked:backdrop {
+  background: @k_button; color: @k_text; border-radius: 6px;
+  box-shadow: 0 0 0 0.5px @k_line, 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+/* ── text fields ── */
+entry, entry:backdrop, spinbutton:not(.vertical), spinbutton:not(.vertical):backdrop {
+  min-height: 24px; padding: 1px 7px;
+  border: none; border-radius: 6px;
+  background: @k_base; color: @k_text; caret-color: @k_accent;
+  box-shadow: inset 0 0 0 1px @k_edge;
+}
+entry:focus, spinbutton:not(.vertical):focus, searchbar entry:focus { box-shadow: inset 0 0 0 1px @k_accent, 0 0 0 3px alpha(@k_accent, 0.35); }
+entry { margin: 3px 1px; }
+entry:disabled, spinbutton:disabled { background: alpha(@k_base, 0.5); color: @k_off; }
+entry.search { border-radius: 8px; background: @k_fill; box-shadow: none; }
+entry.search:focus { background: @k_base; }
+entry image { color: @k_dim; }
+entry progress > trough > progress { border-color: @k_accent; }
+spinbutton:not(.vertical) entry, spinbutton:not(.vertical) entry:focus { margin: 0; background: none; box-shadow: none; }
+spinbutton:not(.vertical) { padding: 0; }
+spinbutton:not(.vertical) button, spinbutton:not(.vertical) button:backdrop {
+  margin: 0; padding: 0 6px; border-radius: 0; background: none; box-shadow: none; color: @k_dim;
+}
+spinbutton:not(.vertical) button:hover { background: @k_fill; color: @k_text; }
+spinbutton:not(.vertical) button:last-child { border-radius: 0 6px 6px 0; }
+
+/* ── switches, checks, sliders ── */
+switch, switch:backdrop {
+  border: none; border-radius: 100px; padding: 2px; background: @k_fill_more; color: transparent; font-size: 1px;
+  outline-color: alpha(@k_accent, 0.5); -gtk-outline-radius: 100px;
+}
+switch image, switch:checked image { color: transparent; }
+switch:checked, switch:checked:backdrop { background: @k_accent; }
+switch:disabled { opacity: 0.5; }
+switch slider, switch:checked slider, switch:backdrop slider {
+  min-width: 17px; min-height: 17px; margin: 0; border: none; border-radius: 100%; background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+switch { min-width: 34px; }
+
+checkbutton check, radiobutton radio, treeview.view check, treeview.view radio, checkbutton check:backdrop, radiobutton radio:backdrop,
+treeview.view check:backdrop, treeview.view radio:backdrop {
+  min-width: 14px; min-height: 14px;
+  border: none; background: @k_base; color: #ffffff; box-shadow: inset 0 0 0 1px @k_edge, inset 0 1px 1px rgba(0, 0, 0, 0.05);
+  -gtk-icon-transform: none;
+}
+checkbutton check, treeview.view check { border-radius: 4px; }
+radiobutton radio, treeview.view radio { border-radius: 100%; }
+checkbutton check:checked, checkbutton check:indeterminate, radiobutton radio:checked, radiobutton radio:indeterminate,
+treeview.view check:checked, treeview.view radio:checked, treeview.view check:indeterminate { background: @k_accent; color: #ffffff; box-shadow: none; }
+checkbutton check:checked:backdrop, checkbutton check:indeterminate:backdrop, radiobutton radio:checked:backdrop,
+treeview.view check:checked:backdrop, treeview.view radio:checked:backdrop { background: @k_light_off; color: @k_text; box-shadow: none; }
+checkbutton check:disabled, radiobutton radio:disabled { opacity: 0.5; }
+checkbutton:hover, radiobutton:hover { background: none; }
+
+scale trough, scale trough:backdrop { border: none; border-radius: 100px; background: @k_fill_more; }
+scale.horizontal trough { min-height: 4px; }
+scale.vertical trough { min-width: 4px; }
+scale highlight, scale highlight:backdrop { border: none; border-radius: 100px; background: @k_accent; }
+scale:disabled highlight { background: @k_off; }
+scale slider, scale slider:hover, scale slider:active, scale slider:backdrop {
+  min-width: 18px; min-height: 18px; margin: -8px; border: none; border-radius: 100%; background: #ffffff;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+progressbar.horizontal trough, progressbar.horizontal progress { min-height: 6px; }
+progressbar.vertical trough, progressbar.vertical progress { min-width: 6px; }
+progressbar trough, progressbar trough:backdrop { border: none; border-radius: 100px; background: @k_fill; }
+progressbar progress, progressbar progress:backdrop { border: none; border-radius: 100px; background: @k_accent; }
+levelbar block { border: none; border-radius: 3px; min-height: 5px; min-width: 5px; }
+levelbar trough { border: none; background: none; }
+levelbar block.filled, levelbar block.high { background: @k_accent; }
+levelbar block.empty { background: @k_fill; }
+
+/* ── scroll bars ── */
+scrollbar, scrollbar:backdrop { background: none; border: none; }
+scrollbar slider, scrollbar slider:backdrop { min-width: 7px; min-height: 7px; border: 3px solid transparent; border-radius: 100px; background-clip: padding-box; background-color: @k_thumb; }
+scrollbar slider:hover, scrollbar slider:active { background-color: @k_dim; }
+scrollbar.vertical slider { min-height: 30px; }
+scrollbar.horizontal slider { min-width: 30px; }
+scrollbar.overlay-indicator:not(.dragging):not(.hovering) slider { min-width: 6px; min-height: 6px; margin: 2px; border: none; }
+scrollbar.overlay-indicator:not(.dragging):not(.hovering).vertical slider { min-height: 30px; }
+scrollbar.overlay-indicator:not(.dragging):not(.hovering).horizontal slider { min-width: 30px; }
+scrollbar button { min-width: 0; min-height: 0; padding: 0; margin: 0; box-shadow: none; background: none; -gtk-icon-source: none; }
+undershoot, overshoot { background: none; box-shadow: none; }
+
+/* ── menus ── */
+menu, .menu, .context-menu { padding: 5px; border: none; border-radius: 10px; background: @k_menu; color: @k_text; }
+menubar > menuitem menu:dir(ltr), menubar > menuitem menu:dir(rtl), .menubar > menuitem menu:dir(ltr), .menubar > menuitem menu:dir(rtl) { padding: 5px; border-radius: 10px; }
+menubar .csd.popup decoration, .menubar .csd.popup decoration { border-radius: 10px; }
+menu menuitem, .menu menuitem, .context-menu menuitem { min-height: 18px; padding: 3px 9px; border-radius: 5px; color: @k_text; }
+menu menuitem:hover, .menu menuitem:hover, .context-menu menuitem:hover { background: @k_accent; color: #ffffff; }
+menu menuitem:hover label, menu menuitem:hover accelerator, menu menuitem:hover arrow, menu menuitem:hover check { color: #ffffff; }
+menu menuitem:disabled, menu menuitem:disabled label { color: @k_off; }
+menu menuitem accelerator { color: @k_dim; }
+menu separator, .menu separator { margin: 5px 9px; background: @k_line; }
+menu check, menu radio, menu check:checked, menu radio:checked { border: none; background: none; box-shadow: none; color: inherit; }
+menubar, .menubar { background: @k_bar; box-shadow: inset 0 -1px @k_line; }
+menubar > menuitem { padding: 4px 9px; border-radius: 5px; }
+menubar > menuitem:hover { background: @k_fill; color: @k_text; box-shadow: none; }
+popover.background, popover.background:backdrop {
+  padding: 5px; border: none; border-radius: 10px; background: @k_menu;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2), 0 0 0 0.5px @k_edge;
+}
+popover modelbutton { min-height: 20px; padding: 2px 9px; border-radius: 5px; }
+popover modelbutton:hover { background: @k_accent; color: #ffffff; }
+popover list, popover.background > list { background: none; }
+tooltip.background, tooltip { border-radius: 6px; background: @k_menu; color: @k_text; }
+tooltip label, tooltip * { color: @k_text; background: none; }
+tooltip { box-shadow: 0 0 0 0.5px @k_edge; }
+
+/* ── the rest ── */
+.sidebar, .sidebar:backdrop, stacksidebar list, placessidebar list, stacksidebar .sidebar { background: @k_side; border-color: @k_line; }
+.sidebar list, .sidebar row { background: none; }
+placessidebar row, stacksidebar row, .sidebar row { margin: 1px 8px; border-radius: 6px; }
+placessidebar row:selected, stacksidebar row:selected, .sidebar row:selected { background: @k_accent; }
+list, list:backdrop { background-color: @k_base; border-color: @k_line; }
+notebook, notebook > stack:not(:only-child), notebook:backdrop > stack:not(:only-child) { background: @k_bg; }
+notebook.frame, frame > border, .frame, scrolledwindow.frame { border-color: @k_line; border-radius: 8px; }
+scrolledwindow.frame, .frame.view { border-radius: 0; }
+notebook > header, notebook > header:backdrop { padding: 4px; background: @k_bar; border-color: @k_line; }
+notebook > header.top, notebook > header.bottom { box-shadow: none; }
+notebook > header tab, notebook > header tab:backdrop {
+  min-height: 20px; margin: 1px; padding: 3px 12px; border: none; border-radius: 6px; background: none; box-shadow: none; color: @k_dim;
+}
+notebook > header.top > tabs > tab, notebook > header.bottom > tabs > tab, notebook > header.left > tabs > tab, notebook > header.right > tabs > tab,
+notebook > header.top > tabs > tab:hover, notebook > header.bottom > tabs > tab:hover, notebook > header.left > tabs > tab:hover, notebook > header.right > tabs > tab:hover,
+notebook > header.top > tabs > tab:checked, notebook > header.bottom > tabs > tab:checked, notebook > header.left > tabs > tab:checked, notebook > header.right > tabs > tab:checked {
+  margin: 1px; border: none; box-shadow: none;
+}
+notebook > header tab:hover { background: @k_fill; box-shadow: none; }
+notebook > header tab:checked, notebook > header tab:checked:backdrop, notebook > header tab:checked:hover {
+  background: @k_fill_more; box-shadow: none; color: @k_text;
+}
+notebook > header tab button.flat { min-height: 16px; min-width: 16px; padding: 0; }
+treeview.view header button, treeview.view header button:backdrop {
+  margin: 0; padding: 2px 6px; border-radius: 0; background: @k_base; box-shadow: inset 0 -1px @k_line, inset -1px 0 @k_line; color: @k_dim; font-weight: 500;
+}
+treeview.view header button:active { background: @k_button_press; }
+toolbar, .inline-toolbar, searchbar > revealer > box, .location-bar, actionbar > revealer > box { background: @k_bar; border-color: @k_line; box-shadow: none; }
+statusbar { color: @k_dim; }
+paned > separator { background-color: @k_line; background-image: none; }
+separator { background: @k_line; }
+calendar { border: none; border-radius: 8px; }
+infobar revealer > box { border: none; }
+.dialog-action-area button { min-width: 70px; }
+/* An alert: no title, round buttons side by side. */
+messagedialog.background.csd, messagedialog.csd.background, messagedialog.csd .dialog-vbox, messagedialog.csd box, messagedialog.csd decoration { border-radius: 0; }
+messagedialog.csd .titlebar, messagedialog.csd:not(.popup) .titlebar, messagedialog.csd .titlebar:backdrop {
+  min-height: 14px; padding: 0; background: @k_bg; border: none;
+}
+messagedialog .dialog-action-area, messagedialog.csd .dialog-action-area { padding: 6px 8px 8px; }
+messagedialog .dialog-action-area button, messagedialog.csd .dialog-action-area button,
+messagedialog.csd .dialog-action-area button:first-child, messagedialog.csd .dialog-action-area button:last-child {
+  margin: 4px; padding: 4px 12px; border: none; border-radius: 6px; -gtk-outline-radius: 7px;
+}

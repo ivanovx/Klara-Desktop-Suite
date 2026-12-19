@@ -29,15 +29,26 @@ keep() {
 	) &
 	pids+=($!)
 }
-cleanup() { [ ${#pids[@]} -eq 0 ] || kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null; }
+# GTK and Qt programs in the look of the desktop, also those the daemons start.
+style="$share/style" qt_plugins="$(dirname "$here")/lib/klara/qt"
+. "$style/klara-style.sh"
+style_vars="DCONF_PROFILE QT_PLUGIN_PATH QT_STYLE_OVERRIDE QT_QPA_PLATFORM MOZ_ENABLE_WAYLAND"
+cleanup() {
+	[ ${#pids[@]} -eq 0 ] || kill "${pids[@]}" 2>/dev/null
+	wait 2>/dev/null
+	klara_style_end
+	# Not for the next desktop, if systemd of this person goes on.
+	! command -v systemctl >/dev/null || systemctl --user unset-environment $style_vars 2>/dev/null
+}
 trap cleanup EXIT
 trap 'exit 143' TERM HUP INT
+klara_style_begin
 for d in ttbusd appd sessiond; do
 	[ -x "$here/$d" ] && keep "$d"
 done
 
 # Programs started by D-Bus or systemd have to find this screen too.
-run_klara -s 'command -v dbus-update-activation-environment >/dev/null && dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_ID' "$@" &   # its own process: exec replaces the subshell
+run_klara -s 'command -v dbus-update-activation-environment >/dev/null && dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_ID '"$style_vars" "$@" &   # its own process: exec replaces the subshell
 klara=$!
 pids+=("$klara")
 wait "$klara"

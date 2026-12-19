@@ -1,0 +1,7 @@
+[org/gnome/desktop/interface]
+gtk-theme='Klara'
+font-name='Ubuntu,Adwaita Sans,Cantarell,DejaVu Sans 10'
+document-font-name='Ubuntu,Adwaita Sans,Cantarell,DejaVu Sans 10'
+
+[org/gnome/desktop/wm/preferences]
+button-layout='close,minimize,maximize:'

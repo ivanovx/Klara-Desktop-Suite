@@ -9,8 +9,12 @@ export KLARA_DEMO_CLIENT="${KLARA_DEMO_CLIENT:-$root/klara/build/klara-demo-clie
 # Terminal programs started by others open a window of Skal.
 export KLARA_TERMINAL="${KLARA_TERMINAL:-$root/klara/build/skal}"
 pids=()
-cleanup() { [ ${#pids[@]} -eq 0 ] || kill "${pids[@]}" 2>/dev/null || true; }
+# GTK and Qt programs in the look of the desktop, as long as Klara runs.
+style="$root/style" qt_plugins="$root/klara/build"
+. "$style/klara-style.sh"
+cleanup() { klara_style_end; [ ${#pids[@]} -eq 0 ] || kill "${pids[@]}" 2>/dev/null || true; }
 trap cleanup EXIT
+klara_style_begin
 if [ -x "$root/Pod/bin/ttbusd" ] && [ -x "$root/Pod/bin/appd" ]; then
 	# If a session bus already runs, they notice and leave.
 	"$root/Pod/bin/ttbusd" & pids+=($!)

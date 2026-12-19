@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:klara_applets/klara_applets.dart';
 import 'package:klara_session/klara_session.dart';
 import 'package:klara_ui/klara_ui.dart';
 
@@ -16,7 +17,10 @@ typedef LoginAttempt = Future<String?> Function(Account account, String password
 /// The login and lock screen: date and a big clock at the top, the person
 /// and the password at the bottom, over the plain wallpaper.
 class LoginView extends StatefulWidget {
-  const LoginView({super.key, required this.accounts, required this.onLogin, this.initial = 0, this.actions = const [], this.note});
+  const LoginView({super.key, required this.accounts, required this.onLogin, this.initial = 0, this.actions = const [], this.note, this.keyboard});
+
+  /// Shows which language the password is typed in; a click changes it.
+  final KeyboardService? keyboard;
 
   /// One: that person. Several: pictures to choose from.
   final List<Account> accounts;
@@ -150,6 +154,32 @@ class _LoginViewState extends State<LoginView> {
             ),
           ]),
         ),
+        if (widget.keyboard case final k?)
+          Positioned(
+            top: 10,
+            right: 14,
+            child: ListenableBuilder(
+              listenable: k,
+              builder: (context, _) => k.sources.length < 2
+                  ? const SizedBox.shrink()
+                  : GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: k.next,
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text(k.active.label, style: _style(12)),
+                          const SizedBox(width: 7),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(border: Border.all(color: _white, width: 1.2), borderRadius: BorderRadius.circular(4)),
+                            child: Text(k.badge(k.activeIndex), style: _style(11, weight: FontWeight.w700)),
+                          ),
+                        ]),
+                      ),
+                    ),
+            ),
+          ),
         if (widget.actions.isNotEmpty)
           Positioned(
             left: 0,

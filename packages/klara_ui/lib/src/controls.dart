@@ -133,7 +133,7 @@ class _KlaraButtonState extends State<KlaraButton> {
               color: _down ? Color.alphaBlend(const Color(0x26000000), fill) : fill,
               borderRadius: BorderRadius.circular(7),
             ),
-            child: Center(widthFactor: 1, child: Text(widget.label, style: uiText(weight: FontWeight.w500, color: text))),
+            child: Center(widthFactor: 1, child: Text.rich(symbolText(widget.label), style: uiText(weight: FontWeight.w500, color: text))),
           ),
         ),
       ),
@@ -311,3 +311,12 @@ class _ShakeState extends State<Shake> with SingleTickerProviderStateMixin {
         child: widget.child,
       );
 }
+
+/// ⌘ ⌥ ⇧ ⌫ are missing in most UI fonts; the one Skal brings has them.
+TextSpan symbolText(String text) => TextSpan(children: [
+      for (final r in text.runes)
+        TextSpan(
+          text: String.fromCharCode(r),
+          style: r < 0x2190 ? null : const TextStyle(fontFamily: 'packages/klara_skal/Skal Mono', fontFamilyFallback: ['DejaVu Sans']),
+        ),
+    ]);

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:klara_applets/klara_applets.dart';
 import 'package:klara_session/klara_session.dart';
 import 'package:klara_ui/klara_ui.dart';
 
@@ -10,7 +11,9 @@ import 'session_controller.dart';
 /// Puts the session's dialogs and the lock screen above everything in
 /// [child], menus and drag images included, and keeps the keyboard there.
 class SessionOverlay extends StatelessWidget {
-  const SessionOverlay({super.key, required this.controller, required this.child});
+  const SessionOverlay({super.key, required this.controller, this.keyboard, required this.child});
+
+  final KeyboardService? keyboard;
 
   final SessionController controller;
   final Widget child;
@@ -27,6 +30,7 @@ class SessionOverlay extends StatelessWidget {
             ? LoginView(
                 key: const ValueKey('lock'),
                 accounts: [?controller.service.account],
+                keyboard: keyboard,
                 onLogin: (_, password) => controller.unlock(password),
               )
             : dialog != null

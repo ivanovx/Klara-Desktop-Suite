@@ -8,7 +8,9 @@
 | **Sora** | десктоп обвивката (`sora/`) |
 | **Dock** | `packages/klara_dock` |
 | **Pane** | горният панел с менюта (`packages/klara_pane`) |
+| **Аплети** | Wi-Fi, Bluetooth, звук, яркост, батерия, език, часовник и др. горе вдясно (`packages/klara_applets`) |
 | **Skal** | терминалът: табове, панели, търсене, профили (`packages/klara_skal`, `skal/`) |
+| **Стил** | GTK и Qt програмите изглеждат и се държат като прозорците на Klara ([`style/`](style/), [`klara/styles/`](klara/styles/)) |
 | **Pod** | инсталира и управлява AppImage приложенията ([Pod/README.md](Pod/README.md)) |
 | **Сесия** | вход, изход, заключване и акаунти ([session/README.md](session/README.md)) |
 
@@ -33,12 +35,13 @@ Dev клавиши: `Ctrl+Shift+T` включва и изключва Reduce Tra
 **Внимание:** Finder работи с истинските файлове на потребителя: мести,
 преименува и трие. Повечето действия се връщат с `Ctrl+Z`; изпразването на
 коша и „Delete Immediately“ не се връщат.
-Двете настройки са и в менюто на Control Center в Pane.
+Двете настройки са и в Control Centre в Pane, както и в System Settings → Menu Bar.
 
 ## Klara: истински композитор (Linux / WSLg)
 
 `klara/` е wlroots композитор с вграден Flutter engine. Sora е целият екран, а
-Wayland клиентите се показват в прозорци с рамката на Sora.
+Wayland клиентите се показват в прозорци с рамката на Sora. За вида на Qt
+програмите инсталирайте `qt6-base-dev` (и `qtbase5-dev`) преди `meson setup`.
 
 ```sh
 klara/tools/fetch-engine.sh
@@ -55,7 +58,7 @@ klara/tools/run-nested.sh -s klara/build/klara-demo-client
 ## Тестове
 
 ```sh
-cd packages/klara_dock && flutter test   # също klara_core, klara_finder, klara_wayland, klara_pod, klara_session, klara_skal, klara_vt, sora
+cd packages/klara_dock && flutter test   # също klara_applets, klara_pane, klara_core, klara_finder, klara_wayland, klara_pod, klara_session, klara_skal, klara_vt, sora
 flutter analyze sora packages
 (cd Pod && go test -race ./...)       # ttbusd, appd и sessiond
 meson test -C klara/build              # C тестовете на Klara (в Linux)

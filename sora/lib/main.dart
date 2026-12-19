@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:klara_applets/klara_applets.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_finder/klara_finder.dart';
 import 'package:klara_pod/klara_pod.dart';
@@ -17,6 +18,7 @@ import 'src/keyboard_text.dart';
 import 'src/session/greeter.dart';
 import 'src/session/session_controller.dart';
 import 'src/session/session_overlay.dart';
+import 'src/session/settings_view.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -74,7 +76,13 @@ class _SoraAppState extends State<SoraApp> {
       s is WaylandShell ? s.shutdown() : exit(0);
     },
   );
-  GlassSettingsData _glass = const GlassSettingsData();
+  late final KlaraApplets _applets = KlaraApplets(
+    keyboard: switch (_shell) {
+      final WaylandShell s => KeyboardService(configure: s.configureKeyboard, select: s.selectKeyboardGroup),
+      // In a window the host's layout types.
+      _ => KeyboardService(configure: ({required layouts, required variants, required options, required rate, required delay}) async => false, select: (_) async {}),
+    },
+  );
 
   @override
   void initState() {
@@ -82,11 +90,25 @@ class _SoraAppState extends State<SoraApp> {
     HardwareKeyboard.instance.addHandler(_onKey);
     _session.restore();
     _skal.listen();
+    _applets.host.onOpenSettings = (page) {
+      settingsPage.value = page;
+      _shell.activate(settingsAppId);
+    };
+    if (_shell case final WaylandShell s) {
+      s.onKeyboardGroup = _applets.keyboard.groupChanged;
+      s.addListener(_windowKeyboard);
+    }
+  }
+
+  void _windowKeyboard() {
+    if (!_shell.shellTakesKeyboard) _applets.keyboard.windowFocused(_shell.focusedWindow?.id);
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
+    _shell.removeListener(_windowKeyboard);
+    _applets.dispose();
     _session.dispose();
     _sessionService.dispose();
     _finder.dispose();
@@ -108,10 +130,6 @@ class _SoraAppState extends State<SoraApp> {
         _session.leave(Leave.shutdown);
       case 'sleep':
         _session.sleep();
-      case 'cc_reduce_transparency':
-        setState(() => _glass = _glass.copyWith(reduceTransparency: !_glass.reduceTransparency));
-      case 'cc_dark':
-        setState(() => _glass = _glass.copyWith(dark: !_glass.dark));
       default:
         debugPrint('[Sora] system action: $id');
     }
@@ -121,6 +139,7 @@ class _SoraAppState extends State<SoraApp> {
   /// client; here they come from the host window. Ctrl stands in for the
   /// macOS Control key (Spaces, Mission Control) on a development host.
   bool _onKey(KeyEvent event) {
+    if (_applets.handleKey(event)) return true; // also on the lock screen
     if (event is KeyUpEvent) return false;
     // The lock screen and session dialogs have the keyboard to themselves.
     if (_session.locked || _session.dialog != null || _sessionService.authRequests.isNotEmpty) return false;
@@ -142,13 +161,12 @@ class _SoraAppState extends State<SoraApp> {
 
     final inTerminal = _skal.focused;
     if (ctrl && kb.isShiftPressed && !inTerminal) {
-      // Developer toggles until System Settings exists.
       if (key == LogicalKeyboardKey.keyT) {
-        if (down) _onSystemAction('cc_reduce_transparency');
+        if (down) _applets.appearance.reduceTransparency = !_applets.appearance.reduceTransparency;
         return true;
       }
       if (key == LogicalKeyboardKey.keyD) {
-        if (down) _onSystemAction('cc_dark');
+        if (down) _applets.appearance.dark = !_applets.appearance.dark;
         return true;
       }
     }
@@ -198,14 +216,15 @@ class _SoraAppState extends State<SoraApp> {
       debugShowCheckedModeBanner: false,
       color: const Color(0xFF000000),
       // GlassSettings / text style wrap the Navigator so overlay menus see them too.
-      builder: (context, child) => GlassSettings(
-        data: _glass,
+      builder: (context, child) => ValueListenableBuilder(
+        valueListenable: _applets.appearance.glass,
+        builder: (_, glass, child) => GlassSettings(data: glass, child: child!),
         child: DefaultTextStyle(
           style: KlaraTokens.text,
-          child: SessionOverlay(controller: _session, child: child!),
+          child: SessionOverlay(controller: _session, keyboard: _applets.keyboard, child: child!),
         ),
       ),
-      home: Desktop(shell: _shell, finder: _finder, pods: _pods, session: _session, skal: _skal, onSystemAction: _onSystemAction),
+      home: Desktop(shell: _shell, finder: _finder, pods: _pods, session: _session, skal: _skal, applets: _applets, onSystemAction: _onSystemAction),
     );
   }
 }

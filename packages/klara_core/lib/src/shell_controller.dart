@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
@@ -69,6 +71,29 @@ class ShellWindow {
         fullscreen: fullscreen ?? this.fullscreen,
         restoreRect: clearRestoreRect ? null : (restoreRect ?? this.restoreRect),
       );
+}
+
+/// How small and how large a window may get, its title bar included.
+class SizeLimits {
+  const SizeLimits({this.min = const Size(380, 260), this.max = Size.infinite});
+
+  final Size min;
+  final Size max;
+
+  /// A window that cannot be resized: no grips, no zoom.
+  bool get fixed => max.width <= min.width && max.height <= min.height;
+
+  /// [r] with the edge or corner [side] dragged by [d]. The opposite edge
+  /// stays where it is and the top not above [top].
+  Rect resize(Rect r, Alignment side, Offset d, {double top = double.negativeInfinity}) {
+    double fit(double v, double lo, double hi) => math.max(lo, math.min(hi, v));
+    var Rect(left: l, top: t, right: rr, bottom: b) = r;
+    if (side.x < 0) l = rr - fit(r.width - d.dx, min.width, max.width);
+    if (side.x > 0) rr = l + fit(r.width + d.dx, min.width, max.width);
+    if (side.y < 0) t = b - fit(r.height - d.dy, min.height, math.min(max.height, b - top));
+    if (side.y > 0) b = t + fit(r.height + d.dy, min.height, max.height);
+    return Rect.fromLTRB(l, t, rr, b);
+  }
 }
 
 /// Handles menu actions for an app that runs inside the shell process
@@ -178,6 +203,19 @@ abstract class ShellController extends ChangeNotifier {
     }
     return null;
   }
+
+  /// The window the keyboard belongs to: the one last chosen of the focused
+  /// app. Mostly the topmost; a dialog stays above the window it belongs to.
+  ShellWindow? get focusedWindow => topWindowOf(focusedAppId);
+
+  /// The program draws the title bar of this window itself (GTK header bars,
+  /// browsers); the shell only adds corners, shadow and resize grips.
+  bool hasOwnTitleBar(int windowId) => false;
+
+  SizeLimits sizeLimits(int windowId) => const SizeLimits();
+
+  /// The window a dialog belongs to; the dialog stays above it.
+  int? parentOf(int windowId) => null;
 
   void launch(String appId);
   void activate(String appId);

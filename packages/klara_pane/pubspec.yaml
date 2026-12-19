@@ -10,6 +10,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  klara_applets:
+    path: ../klara_applets
   klara_core:
     path: ../klara_core
   klara_ui:

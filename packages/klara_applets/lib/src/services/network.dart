@@ -48,7 +48,7 @@ class PasswordNeeded extends AppletException {
   const PasswordNeeded([super.message = 'The password is wrong.']);
 }
 
-/// Wi‑Fi (and whether a cable is in) through NetworkManager.
+/// Wi-Fi (and whether a cable is in) through NetworkManager.
 class NetworkService extends ChangeNotifier {
   NetworkService(DBusClient client) : _bus = BusMirror(client, _nm, root: '/org/freedesktop') {
     _bus.addListener(_onBus);
@@ -82,7 +82,7 @@ class NetworkService extends ChangeNotifier {
 
   WifiNetwork? get current => networks.where((n) => n.connected || n.connecting).firstOrNull;
 
-  /// Of the Wi‑Fi connection in use.
+  /// Of the Wi-Fi connection in use.
   String? get ipAddress {
     final ip = _bus.props(_bus.props(device ?? '', _device).path('Ip4Config') ?? '', '$_nm.IP4Config')?['AddressData'];
     if (ip is! DBusArray || ip.children.isEmpty) return null;
@@ -200,7 +200,7 @@ class NetworkService extends ChangeNotifier {
   /// when [password] is not right.
   Future<void> connect(WifiNetwork n, {String? password}) async {
     if (n.security == WifiSecurity.enterprise && !n.known) {
-      throw const AppletException('This network needs a company sign‑in, which Klara cannot set up yet.');
+      throw const AppletException('This network needs a company sign-in, which Klara cannot set up yet.');
     }
     if (password == null && n.security != WifiSecurity.open && !n.known) throw const PasswordNeeded('This network needs a password.');
     final saved = _savedFor(n.ssid);
@@ -234,7 +234,7 @@ class NetworkService extends ChangeNotifier {
       await _wait(r.last.asObjectPath().value, secured: secured);
     } catch (_) {
       // A network that never worked is not a known one.
-      await _bus.call(made, _saved, 'Delete').catchError((Object _) => const <DBusValue>[]);
+      await _delete(made).catchError((Object _) {});
       rethrow;
     }
   }
@@ -291,8 +291,15 @@ class NetworkService extends ChangeNotifier {
 
   Future<void> forget(String ssid) async {
     for (final e in _savedSsid.entries.where((e) => e.value == ssid).toList()) {
-      await _bus.call(e.key, _saved, 'Delete');
+      await _delete(e.key);
     }
+  }
+
+  /// Done when it is gone here too, so the next try does not use it.
+  Future<void> _delete(String path) async {
+    await _bus.call(path, _saved, 'Delete');
+    await _bus.until(() => _bus.props(path, _saved) == null, timeout: const Duration(seconds: 2));
+    _savedSsid.remove(path);
   }
 
   @override

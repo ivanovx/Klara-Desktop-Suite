@@ -9,5 +9,6 @@ export 'src/glass_surface.dart';
 export 'src/icon_theme.dart';
 export 'src/klara_logo.dart';
 export 'src/motion.dart';
+export 'src/settings_page.dart';
 export 'src/tokens.dart';
 export 'src/window_chrome.dart';

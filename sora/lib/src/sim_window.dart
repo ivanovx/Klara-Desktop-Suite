@@ -4,7 +4,8 @@ import 'package:klara_ui/klara_ui.dart';
 
 /// Stand-in window chrome so focus, menus, resize, zoom and fullscreen can be
 /// exercised. On Klara the body becomes the client's surface texture and the
-/// chrome stays server-side (or is dropped for CSD clients).
+/// chrome stays server-side; a client with a title bar of its own gets only
+/// corners, shadow and grips.
 /// Body of a window drawn by the shell itself (Finder). It draws its own
 /// title bar / toolbar with [TrafficLights] and [WindowDragArea].
 typedef WindowContentBuilder = Widget Function(BuildContext context, ShellWindow window, bool focused);
@@ -18,6 +19,8 @@ class SimWindow extends StatelessWidget {
     required this.shell,
     this.content,
     this.body,
+    this.ownTitleBar = false,
+    this.revealTitle = false,
   });
 
   final ShellWindow window;
@@ -30,8 +33,13 @@ class SimWindow extends StatelessWidget {
   /// surface on Klara).
   final Widget? body;
 
+  /// The client draws its title bar itself, [body] is the whole window.
+  final bool ownTitleBar;
+
+  /// In fullscreen: the title bar is wanted now.
+  final bool revealTitle;
+
   static const radius = 16.0;
-  static const minSize = Size(380, 260);
 
   @override
   Widget build(BuildContext context) {
@@ -49,26 +57,34 @@ class SimWindow extends StatelessWidget {
           children: [
             TrafficLights(focused: focused, shell: shell, window: window),
             const SizedBox(width: 18),
-            Text(
+            Expanded(
+                child: Text(
               window.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: KlaraTokens.text.copyWith(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
                 color: focused ? const Color(0xE0000000) : const Color(0x66000000),
               ),
-            ),
+            )),
           ],
         ),
       ),
     );
 
-    final inner = content?.call(context, window, focused) ??
+    final client = body;
+    final inner = client != null && ownTitleBar
+        ? client
+        : client != null && fs
+            ? _TitleOnDemand(shown: revealTitle, bar: titleBar, child: client)
+            : content?.call(context, window, focused) ??
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             titleBar,
             Container(height: 1, color: const Color(0x14000000)),
-            Expanded(child: body ?? _Body(app: app, window: window)),
+            Expanded(child: client ?? _Body(app: app, window: window)),
           ],
         );
 
@@ -94,7 +110,7 @@ class SimWindow extends StatelessWidget {
       ),
     );
 
-    if (fs) return framed;
+    if (fs || shell.sizeLimits(window.id).fixed) return framed;
     return Stack(
       clipBehavior: Clip.none,
       children: [
@@ -103,6 +119,38 @@ class SimWindow extends StatelessWidget {
       ],
     );
   }
+}
+
+/// A client that fills the screen. The title bar comes down below the Pane
+/// when the pointer touches the top edge, as on macOS.
+class _TitleOnDemand extends StatelessWidget {
+  const _TitleOnDemand({required this.shown, required this.bar, required this.child});
+
+  final bool shown;
+  final Widget bar;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+        fit: StackFit.expand,
+        children: [
+          child,
+          AnimatedPositioned(
+            duration: KlaraTokens.medium,
+            curve: Curves.easeOutCubic,
+            top: shown ? KlaraTokens.paneHeight : -60,
+            left: 0,
+            right: 0,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                color: Color(0xFFFBFBFD),
+                border: Border(bottom: BorderSide(color: Color(0x1F000000))),
+              ),
+              child: bar,
+            ),
+          ),
+        ],
+      );
 }
 
 /// Invisible grips along the edges (6 px) and corners (14 px), sitting just
@@ -158,17 +206,6 @@ class _GripState extends State<_Grip> {
   Rect? _start;
   Offset _total = Offset.zero;
 
-  /// New rect for a drag of [d] on [side], keeping the opposite edge fixed
-  /// and respecting [SimWindow.minSize] and the top of the work area.
-  static Rect resized(Rect r, Alignment side, Offset d, double minTop) {
-    var l = r.left, t = r.top, rr = r.right, b = r.bottom;
-    if (side.x < 0) l = (l + d.dx).clamp(double.negativeInfinity, rr - SimWindow.minSize.width);
-    if (side.x > 0) rr = (rr + d.dx).clamp(l + SimWindow.minSize.width, double.infinity);
-    if (side.y < 0) t = (t + d.dy).clamp(minTop, b - SimWindow.minSize.height);
-    if (side.y > 0) b = (b + d.dy).clamp(t + SimWindow.minSize.height, double.infinity);
-    return Rect.fromLTRB(l, t, rr, b);
-  }
-
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
@@ -187,7 +224,9 @@ class _GripState extends State<_Grip> {
         _total += d.delta;
         widget.shell.resizeWindow(
           widget.window.id,
-          resized(start, widget.side, _total, widget.shell.workArea.top),
+          widget.shell
+              .sizeLimits(widget.window.id)
+              .resize(start, widget.side, _total, top: widget.shell.workArea.top),
         );
       },
       onPanEnd: (_) => _start = null,

@@ -64,7 +64,7 @@ class _TrafficLightsState extends State<TrafficLights> {
   Widget build(BuildContext context) {
     const grey = Color(0xFFD0D0D4);
     final active = widget.focused || _hover;
-    Widget dot(Color c, String glyph, VoidCallback onTap) => GestureDetector(
+    Widget dot(Color c, String glyph, VoidCallback? onTap) => GestureDetector(
           onTap: onTap,
           child: Container(
             width: 13,
@@ -72,11 +72,11 @@ class _TrafficLightsState extends State<TrafficLights> {
             margin: const EdgeInsets.only(right: 8),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: active ? c : grey,
+              color: active && onTap != null ? c : grey,
               shape: BoxShape.circle,
               border: Border.all(color: const Color(0x1F000000), width: 0.5),
             ),
-            child: _hover
+            child: _hover && onTap != null
                 ? Text(
                     glyph,
                     style: const TextStyle(fontSize: 9, height: 1, color: Color(0x99000000), fontWeight: FontWeight.w700),
@@ -93,9 +93,11 @@ class _TrafficLightsState extends State<TrafficLights> {
         mainAxisSize: MainAxisSize.min,
         children: [
           dot(const Color(0xFFFF5F57), '×', () => s.closeWindow(w.id)),
-          dot(const Color(0xFFFEBC2E), '–', () => s.minimizeWindow(w.id)),
-          // Green: fullscreen; with ⌥ (Alt) held: zoom — as on macOS.
-          dot(const Color(0xFF28C840), w.fullscreen ? '↙' : '↗', () {
+          // A dialog goes into the Dock with its window, not alone.
+          dot(const Color(0xFFFEBC2E), '–', s.parentOf(w.id) != null ? null : () => s.minimizeWindow(w.id)),
+          // Green: fullscreen; with ⌥ (Alt) held: zoom — as on macOS. Grey on
+          // a window that cannot change its size.
+          dot(const Color(0xFF28C840), w.fullscreen ? '↙' : '↗', s.sizeLimits(w.id).fixed ? null : () {
             final alt = HardwareKeyboard.instance.isAltPressed;
             alt ? s.toggleZoom(w.id) : s.toggleFullscreen(w.id);
           }),
