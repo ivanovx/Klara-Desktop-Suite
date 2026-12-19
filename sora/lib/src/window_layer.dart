@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -40,6 +41,11 @@ class _Tracked {
   final ValueNotifier<bool> live = ValueNotifier(false);
   _Phase phase = _Phase.normal;
 
+  /// An animation waits for the content of the client to be painted; until
+  /// then the window stays as it is.
+  bool waiting = false;
+  Rect? waitingRect;
+
   /// Of a client window; kept while it fades out after the client is gone.
   Widget? body;
   bool ownTitleBar = false;
@@ -48,7 +54,8 @@ class _Tracked {
   /// Dock immediately, but the window must still grow out of where it was.
   Rect? frozenTarget;
 
-  Rect get rect => geometry.isAnimating ? Rect.lerp(fromRect, window.rect, geometry.value)! : window.rect;
+  Rect get rect => waitingRect ?? _rect;
+  Rect get _rect => geometry.isAnimating ? Rect.lerp(fromRect, window.rect, geometry.value)! : window.rect;
 
   void dispose() {
     appear.dispose();
@@ -78,6 +85,7 @@ class WindowLayer extends StatefulWidget {
     this.contents = const {},
     this.exposeInsets = _defaultInsets,
     this.clientBody,
+    this.prepareContent,
     this.revealTitle = false,
   });
 
@@ -92,8 +100,12 @@ class WindowLayer extends StatefulWidget {
 
   /// Body of a window that shows a Wayland client (below the standard title
   /// bar), or null for other windows. [live] says when the client itself may
-  /// be shown instead of a placeholder.
+  /// be shown instead of its picture.
   final Widget? Function(ShellWindow window, ValueListenable<bool> live)? clientBody;
+
+  /// Called before an animation of these windows; the animation starts when
+  /// the content of the clients among them can be painted. Null = at once.
+  final Future<void>? Function(Iterable<int> windowIds)? prepareContent;
 
   /// Show the title bar of a client in fullscreen.
   final bool revealTitle;
@@ -157,12 +169,48 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
     super.dispose();
   }
 
+  /// Runs [start], an animation of [windowIds], as soon as they can be
+  /// painted.
+  void _whenReady(Iterable<int> windowIds, VoidCallback start) {
+    final ready = widget.prepareContent?.call(windowIds);
+    if (ready == null) return start();
+    ready.whenComplete(() {
+      if (mounted) start();
+    });
+  }
+
+  /// Takes the pictures for the Dock and the Spaces bar after the next frame.
+  void _takePictures(Iterable<int> windowIds) {
+    final ids = windowIds.toList();
+    if (_anchors == null || ids.isEmpty) return;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) async {
+        for (final id in ids) {
+          final t = _tracked[id];
+          final image = t == null || !mounted ? null : await _capture(t, small: true);
+          if (image == null) continue;
+          mounted && _tracked.containsKey(id) ? _anchors!.pictures.put(id, image) : image.dispose();
+        }
+      })
+      ..scheduleFrame();
+  }
+
+  Iterable<int> _windowsOf(int space) => [
+        for (final w in widget.shell.windows)
+          if (w.space == space && !w.minimized) w.id,
+      ];
+
   void _syncSpacesAndExpose() {
     final shell = widget.shell;
     final space = shell.currentSpace.toDouble();
-    if (_space.value != space && (!_space.isAnimating || _spaceTarget != space)) {
+    if (_spaceTarget != space) {
+      final from = _spaceTarget.round();
       _spaceTarget = space;
-      KlaraMotion.springTo(_space, space, spring: _spaceSpring);
+      _whenReady([..._windowsOf(from), ..._windowsOf(space.round())], () {
+        if (_spaceTarget != space) return;
+        KlaraMotion.springTo(_space, space, spring: _spaceSpring);
+        _takePictures(_windowsOf(from));
+      });
     }
     if (shell.exposeActive) {
       final app = shell.exposedAppId;
@@ -173,7 +221,11 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
       };
       if (_exposeTarget != 1) {
         _exposeTarget = 1;
-        KlaraMotion.springTo(_expose, 1, spring: _exposeSpring);
+        _whenReady(_exposeIds, () {
+          if (_exposeTarget != 1) return;
+          KlaraMotion.springTo(_expose, 1, spring: _exposeSpring);
+          if (_missionControl) _takePictures(_exposeIds);
+        });
       }
     } else if (_exposeTarget != 0) {
       _exposeTarget = 0;
@@ -186,7 +238,7 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
     }
   }
 
-  double _spaceTarget = 0;
+  late double _spaceTarget = widget.shell.currentSpace.toDouble();
   double _exposeTarget = 0;
   static final _spaceSpring = SpringDescription.withDampingRatio(mass: 1, stiffness: 260, ratio: 0.92);
   static final _exposeSpring = SpringDescription.withDampingRatio(mass: 1, stiffness: 300, ratio: 0.82);
@@ -206,7 +258,9 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
           n.appear.value = 1;
         } else {
           n.appear.value = 0;
-          KlaraMotion.springTo(n.appear, 1);
+          _whenReady([w.id], () {
+            if (_tracked[w.id] == n && n.phase != _Phase.closing) KlaraMotion.springTo(n.appear, 1);
+          });
         }
         continue;
       }
@@ -223,8 +277,13 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
       }
       if (old.modeDiffers(w) && old.rect != w.rect) {
         t.fromRect = t.rect; // current on-screen rect, even mid-animation
-        t.geometry.value = 0;
-        KlaraMotion.springTo(t.geometry, 1);
+        t.waitingRect = t.fromRect;
+        _whenReady([w.id], () {
+          if (_tracked[w.id] != t || t.waitingRect == null) return;
+          t.waitingRect = null;
+          t.geometry.value = 0;
+          KlaraMotion.springTo(t.geometry, 1);
+        });
       } else if (old.rect != w.rect && t.geometry.isAnimating) {
         t.geometry.stop();
         t.geometry.value = 1;
@@ -254,13 +313,19 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
 
   void _startClose(int id, _Tracked t) {
     t.phase = _Phase.closing;
-    t.appear
-        .animateBack(0, duration: KlaraMotion.close, curve: Curves.easeInCubic)
-        .whenCompleteOrCancel(() {
-      if (!mounted) return;
-      setState(() {
-        _tracked.remove(id)?.dispose();
-        _order.remove(id);
+    t.waiting = true;
+    _whenReady([id], () {
+      if (_tracked[id] != t) return;
+      setState(() => t.waiting = false);
+      t.appear
+          .animateBack(0, duration: KlaraMotion.close, curve: Curves.easeInCubic)
+          .whenCompleteOrCancel(() {
+        if (!mounted) return;
+        setState(() {
+          _tracked.remove(id)?.dispose();
+          _order.remove(id);
+        });
+        _anchors?.pictures.remove(id);
       });
     });
   }
@@ -268,7 +333,17 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
   void _startMinimize(_Tracked t) {
     t.phase = _Phase.capturing;
     _anchors?.setInFlight('win:${t.window.id}', true);
-    // Let the window paint one more frame, then snapshot it.
+    t.waiting = true;
+    _whenReady([t.window.id], () {
+      t.waiting = false;
+      if (t.phase != _Phase.capturing) return;
+      // Let the window paint one more frame, then snapshot it.
+      setState(() => _snapshot(t));
+    });
+  }
+
+  void _snapshot(_Tracked t) {
+    _takePictures([t.window.id]);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final image = await _capture(t);
       if (!mounted || t.phase != _Phase.capturing) {
@@ -310,12 +385,12 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
     });
   }
 
-  Future<ui.Image?> _capture(_Tracked t) async {
+  Future<ui.Image?> _capture(_Tracked t, {bool small = false}) async {
     final ro = t.boundary.currentContext?.findRenderObject();
     if (ro is! RenderRepaintBoundary || !ro.hasSize) return null;
     try {
       final dpr = View.of(context).devicePixelRatio;
-      return await ro.toImage(pixelRatio: dpr);
+      return await ro.toImage(pixelRatio: small ? dpr * math.min(1, 320 / math.max(1, ro.size.width)) : dpr);
     } catch (_) {
       return null;
     }
@@ -431,7 +506,7 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
             builder: (context, child) {
               final a = t.appear.value.clamp(0.0, 1.0);
               final r = t.rect;
-              t.live.value = t.phase == _Phase.normal &&
+              t.live.value = (t.phase == _Phase.normal || t.waiting) &&
                   a >= 0.999 &&
                   !t.geometry.isAnimating &&
                   !exposing &&
@@ -451,8 +526,12 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
                   child: w,
                 );
               }
+              // At rest on whole pixels, as the compositor places clients.
+              final at = t.live.value
+                  ? Rect.fromLTRB(r.left.roundToDouble(), r.top.roundToDouble(), r.right.roundToDouble(), r.bottom.roundToDouble())
+                  : r.shift(Offset(dx, 0));
               return Positioned.fromRect(
-                rect: r.shift(Offset(dx, 0)),
+                rect: at,
                 child: IgnorePointer(
                   ignoring: t.phase != _Phase.normal || exposing,
                   child: Opacity(opacity: (a * dimOut).clamp(0.0, 1.0), child: w),
@@ -461,15 +540,18 @@ class _WindowLayerState extends State<WindowLayer> with TickerProviderStateMixin
             },
             child: RepaintBoundary(
               key: t.boundary,
-              child: SimWindow(
-                window: t.window,
-                app: shell.appById(t.window.appId),
-                focused: focused,
-                shell: shell,
-                content: content,
-                body: t.body,
-                ownTitleBar: t.ownTitleBar,
-                revealTitle: widget.revealTitle,
+              child: GlassLevel(
+                windowId: id,
+                child: SimWindow(
+                  window: t.window,
+                  app: shell.appById(t.window.appId),
+                  focused: focused,
+                  shell: shell,
+                  content: content,
+                  body: t.body,
+                  ownTitleBar: t.ownTitleBar,
+                  revealTitle: widget.revealTitle,
+                ),
               ),
             ),
           ));

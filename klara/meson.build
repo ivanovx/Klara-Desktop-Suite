@@ -11,6 +11,7 @@ wayland_server = dependency('wayland-server')
 wayland_client = dependency('wayland-client')
 wayland_protos = dependency('wayland-protocols')
 xkbcommon = dependency('xkbcommon')
+pixman = dependency('pixman-1')
 libdrm = dependency('libdrm').partial_dependency(compile_args: true, includes: true)
 threads = dependency('threads')
 
@@ -35,9 +36,9 @@ xdg_shell_c = custom_target('xdg-shell-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 
 executable('klara',
-  'src/main.c', 'src/flutter.c', 'src/shell.c', 'src/input.c', 'src/clipboard.c', 'src/json.c',
+  'src/main.c', 'src/flutter.c', 'src/shell.c', 'src/content.c', 'src/input.c', 'src/clipboard.c', 'src/json.c',
   xdg_shell_server_h,
-  dependencies: [wlroots, wayland_server, xkbcommon, libdrm, threads, flutter_engine],
+  dependencies: [wlroots, wayland_server, xkbcommon, pixman, libdrm, threads, flutter_engine],
   install: true,
 )
 

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_pod/klara_pod.dart';
 
+import 'client_pictures.dart';
 import 'client_surface.dart';
 
 /// Height of the server-side chrome above a client's content: the 52 px
@@ -38,8 +39,8 @@ class _Client {
 ///
 /// Shell-drawn apps (Finder) and apps without [AppEntry.exec] behave exactly
 /// like in [SimulatedShell]. Wayland clients become [ShellWindow]s whose
-/// content is a [ClientSurface] hole; the compositor is told where they are
-/// ([ClientLayout]), which size to use (`configure`), their state and which
+/// content is a [ClientSurface]; the compositor is told where they are and
+/// which of them the shell paints itself ([ClientLayout]), which size to use (`configure`), their state and which
 /// one has keyboard focus.
 ///
 /// Protocol: see `klara/src/shell.c` (channel `klara/shell`, JSON method codec).
@@ -53,7 +54,14 @@ class WaylandShell extends SimulatedShell {
   })  : _channel = channel,
         // Apps the shell draws itself are there at once.
         super(launchDelay: const Duration(milliseconds: 200)) {
-    layout = ClientLayout(onLayout: _sendLayout, order: _stackRank);
+    layout = ClientLayout(
+      onLayout: (l) => _invoke('layout', l),
+      order: _stackRank,
+      pictures: pictures,
+      rankOfWindow: _rankOfWindow,
+      framesAbove: _framesAbove,
+      takesPointer: () => !shellTakesKeyboard,
+    );
     _channel.setMethodCallHandler(_onCall);
     _hello();
     pods?.addListener(_syncPods);
@@ -76,12 +84,18 @@ class WaylandShell extends SimulatedShell {
   final Duration quitGrace;
 
 
+  /// What the clients look like, for where the shell draws them itself.
+  final ClientPictures pictures = ClientPictures();
+
   /// Reports client rects to the compositor after each frame.
   late final ClientLayout layout;
 
   final Map<int, int> _clientToWindow = {};
   final Map<int, int> _windowToClient = {};
   final Map<int, _Client> _clients = {};
+
+  /// Client behind a window that closes just now.
+  final Map<int, int> _closing = {};
 
   /// Content size last asked for with `configure`, and when.
   final Map<int, Size> _requested = {};
@@ -272,6 +286,7 @@ class WaylandShell extends SimulatedShell {
     _clients[clientId] = client;
     _windowToClient[windowId] = clientId;
     _requested[clientId] = committed;
+    layout.clientMapped(clientId);
     // Its first window ends the bounce.
     if (runningApps[appId] == AppRunState.launching) setRunState(appId, AppRunState.running);
     final got = openWindow(appId, title: title.isNotEmpty ? title : null, rect: rect);
@@ -287,7 +302,9 @@ class WaylandShell extends SimulatedShell {
     if (windowId == null) return;
     _windowToClient.remove(windowId);
     final appId = windowById(windowId)?.appId;
+    if (layout.clientUnmapped(clientId)) _closing[windowId] = clientId;
     super.closeWindow(windowId);
+    _closing.remove(windowId);
     _clients.remove(clientId);
     if (appId != null && _podApps.containsKey(appId)) {
       pods?.windowClosed(windowId);
@@ -331,14 +348,24 @@ class WaylandShell extends SimulatedShell {
 
   int _stackRank(int clientId) {
     final windowId = _clientToWindow[clientId];
-    final all = windows;
-    for (var i = 0; i < all.length; i++) {
-      if (all[i].id == windowId) return i;
-    }
-    return -1;
+    return windowId == null ? -1 : _rankOfWindow(windowId);
   }
 
-  void _sendLayout(List<Map<String, int>> list) => _invoke('layout', {'windows': list});
+  int _rankOfWindow(int windowId) => windows.indexWhere((w) => w.id == windowId);
+
+  /// Windows over a client, with the grips along their edges.
+  List<Rect> _framesAbove(int clientId) => [
+        for (final w in windows.skip(_stackRank(clientId) + 1))
+          if (!w.minimized && w.space == currentSpace) w.rect.inflate(w.fullscreen ? 0 : 6),
+      ];
+
+  /// Gets the current content of client windows among [windowIds] ready to be
+  /// painted, before an animation takes them. Null if there is none to wait
+  /// for.
+  Future<void>? prepareContent(Iterable<int> windowIds) {
+    final clients = [for (final id in windowIds) ?(_windowToClient[id] ?? _closing[id])];
+    return clients.isEmpty ? null : layout.prepare(clients);
+  }
 
   void _invoke(String method, Object? args) {
     _channel.invokeMethod<Object?>(method, args).catchError((Object e) {
@@ -581,6 +608,7 @@ class WaylandShell extends SimulatedShell {
       t?.cancel();
     }
     layout.dispose();
+    pictures.dispose();
     for (final t in _launchTimeouts.values) {
       t.cancel();
     }

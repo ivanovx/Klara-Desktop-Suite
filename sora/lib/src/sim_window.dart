@@ -3,7 +3,7 @@ import 'package:klara_core/klara_core.dart';
 import 'package:klara_ui/klara_ui.dart';
 
 /// Stand-in window chrome so focus, menus, resize, zoom and fullscreen can be
-/// exercised. On Klara the body becomes the client's surface texture and the
+/// exercised. On Klara the body is the client (`ClientSurface`) and the
 /// chrome stays server-side; a client with a title bar of its own gets only
 /// corners, shadow and grips.
 /// Body of a window drawn by the shell itself (Finder). It draws its own
@@ -40,6 +40,7 @@ class SimWindow extends StatelessWidget {
   final bool revealTitle;
 
   static const radius = 16.0;
+  static const _paper = Color(0xFFFBFBFD);
 
   @override
   Widget build(BuildContext context) {
@@ -51,6 +52,7 @@ class SimWindow extends StatelessWidget {
       window: window,
       child: Container(
         height: 52,
+        color: _paper,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         alignment: Alignment.centerLeft,
         child: Row(
@@ -83,7 +85,7 @@ class SimWindow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             titleBar,
-            Container(height: 1, color: const Color(0x14000000)),
+            const ColoredBox(color: _paper, child: ColoredBox(color: Color(0x14000000), child: SizedBox(height: 1, width: double.infinity))),
             Expanded(child: client ?? _Body(app: app, window: window)),
           ],
         );
@@ -105,7 +107,9 @@ class SimWindow extends StatelessWidget {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(r),
-          child: ColoredBox(color: const Color(0xFFFBFBFD), child: inner),
+          // Nothing behind a client: at the round corners, where pixels are
+          // only partly covered, it would shine through as a light rim.
+          child: client != null ? inner : ColoredBox(color: _paper, child: inner),
         ),
       ),
     );

@@ -6,7 +6,8 @@
 //   clients     – xdg_toplevel surfaces, placed where Sora says
 //   flutter     – Sora's frame (premultiplied ARGB). Sora leaves fully
 //                 transparent "holes" where client content must show, so
-//                 Pane, Dock, menus and window chrome stay on top.
+//                 Pane, Dock, menus and window chrome stay on top. What it
+//                 cannot leave a hole for it draws itself (content.c).
 //   popups      – xdg_popups (client menus) above everything
 #pragma once
 
@@ -15,12 +16,14 @@
 #include <stdint.h>
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_buffer.h>
+#include <wlr/util/box.h>
 #include <xkbcommon/xkbcommon.h>
 
 #include "flutter_embedder.h"
 #include "json.h"
 
 struct wlr_scene_tree;
+struct wlr_surface;
 struct wlr_scene_buffer;
 
 struct klara_frame {
@@ -50,6 +53,9 @@ struct klara_server {
 	struct wl_listener new_xdg_surface;
 	struct wl_list toplevels; // klara_toplevel.link
 	uint32_t next_toplevel_id;
+	uint32_t layout_serial;       // of the last "layout" from Sora
+	struct wl_list ghosts;        // last picture of closed windows (shell.c)
+	struct wl_event_source *content_timer;
 
 	struct wlr_cursor *cursor;
 	struct wlr_xcursor_manager *cursor_mgr;
@@ -102,6 +108,7 @@ struct klara_server {
 	int pending_w, pending_h;
 	// frame on screen (main thread only), used for hit testing
 	struct klara_frame *current_frame;
+	uint32_t frames_shown;
 
 	const char *assets_path, *icu_path;
 	bool no_vm_service;
@@ -121,11 +128,26 @@ struct klara_toplevel {
 	struct wlr_scene_tree *popup_tree; // in popups_tree, follows tree
 	bool mapped;
 	bool placed;     // Sora reported a rect for it in the last layout
+	uint32_t hide_at; // no longer placed: hidden when this frame is shown
+	// Sora draws the window itself, over ours. Pointer input in these boxes
+	// (screen coordinates) is still the client's.
+	struct wlr_box *open;
+	int open_count;
 	int width, height; // last committed size
 	int x, y;          // where Sora put it
 	bool own_title;    // the client draws its title bar itself
 	struct { int min_w, min_h, max_w, max_h; } limits; // 0 = none
 	struct wlr_xdg_toplevel_decoration_v1 *deco; // NULL if it never asked
+	struct {
+		bool wanted;    // Sora draws it: send each change
+		bool slow;      // … but not more than a few a second
+		bool in_flight; // sent, not answered
+		bool dirty;     // changed since it was sent
+		bool held;      // gets no frame callbacks from the scene
+		int64_t sent_ms;
+		struct wlr_buffer *buffer;
+		struct wl_list surfaces; // surface_watch.link
+	} content;
 	struct wl_listener map, unmap, destroy, commit, new_popup,
 		request_move, request_resize, request_maximize, request_fullscreen,
 		request_minimize, set_title, set_app_id, deco_mode, deco_destroy;
@@ -157,13 +179,35 @@ void flutter_invoke(struct klara_server *server, const char *method, const char 
 // Alpha (0–255) of Sora's last frame at a logical point.
 int flutter_alpha_at(struct klara_server *server, double x, double y);
 
+// Sends bytes; `answer` is called on the main thread with Sora's reply. False
+// if nothing was sent (and nothing will be answered).
+bool flutter_send_binary(struct klara_server *server, const char *channel,
+	const uint8_t *data, size_t size, FlutterDataCallback answer, void *user_data);
+
+// content.c: pictures of clients for Sora
+void content_init(struct klara_server *server);
+void content_attach(struct klara_toplevel *t);
+void content_detach(struct klara_toplevel *t);
+void content_mapped(struct klara_toplevel *t);
+// Returns the last picture of the window, the caller drops it. May be NULL.
+struct wlr_buffer *content_unmapped(struct klara_toplevel *t);
+void content_changed(struct klara_toplevel *t);
+void content_want(struct klara_toplevel *t, bool wanted, bool slow);
+void content_unlocked(struct klara_server *server);
+
 // shell.c
+// The window a surface is part of, or NULL.
+struct klara_toplevel *shell_toplevel_of(struct klara_server *server, struct wlr_surface *surface);
 void shell_init(struct klara_server *server);
 void shell_handle_call(struct klara_server *server, const char *method,
 	const struct json *args, char **result_json);
 struct klara_toplevel *shell_toplevel_by_id(struct klara_server *server, uint32_t id);
 void shell_focus(struct klara_server *server, uint32_t id);
 void shell_set_locked(struct klara_server *server, bool locked);
+// A new frame of Sora is on screen.
+void shell_frame_shown(struct klara_server *server);
+// The client whose content Sora draws at this point, or NULL.
+struct klara_toplevel *shell_drawn_at(struct klara_server *server, double x, double y);
 
 // clipboard.c: calls on "flutter/platform"; false = not a clipboard call.
 bool clipboard_handle_call(struct klara_server *server, const char *method,

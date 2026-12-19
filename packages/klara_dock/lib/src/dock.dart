@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/widgets.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_ui/klara_ui.dart';
@@ -615,8 +617,7 @@ class _DockTile extends StatelessWidget {
   }
 }
 
-/// Placeholder for a live window thumbnail. On Klara this becomes a scaled
-/// texture of the client's last committed buffer.
+/// A minimized window: its picture with the app's icon in the corner.
 class _MinimizedThumb extends StatelessWidget {
   const _MinimizedThumb({required this.window, required this.app, required this.size});
 
@@ -624,44 +625,24 @@ class _MinimizedThumb extends StatelessWidget {
   final AppEntry? app;
   final double size;
 
+  static const _shadow = [BoxShadow(color: Color(0x33000000), blurRadius: 4, offset: Offset(0, 1))];
+
   @override
   Widget build(BuildContext context) {
-    final r = size * 0.12;
+    final pictures = ShellAnchorsScope.maybeOf(context)?.pictures;
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        Positioned(
-          left: size * 0.04,
-          right: size * 0.04,
-          top: size * 0.14,
-          bottom: size * 0.14,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0xFFF7F7F9),
-              borderRadius: BorderRadius.circular(r),
-              boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 4, offset: Offset(0, 1))],
-            ),
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: Padding(
-                padding: EdgeInsets.all(size * 0.06),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final c in const [Color(0xFFFF5F57), Color(0xFFFEBC2E), Color(0xFF28C840)])
-                      Padding(
-                        padding: EdgeInsets.only(right: size * 0.03),
-                        child: Container(
-                          width: size * 0.07,
-                          height: size * 0.07,
-                          decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-                        ),
-                      ),
-                  ],
+        Positioned.fill(
+          child: pictures == null
+              ? _blank()
+              : ListenableBuilder(
+                  listenable: pictures,
+                  builder: (context, _) {
+                    final image = pictures[window.id];
+                    return image == null ? _blank() : _picture(image);
+                  },
                 ),
-              ),
-            ),
-          ),
         ),
         if (app != null)
           Positioned(
@@ -672,6 +653,57 @@ class _MinimizedThumb extends StatelessWidget {
       ],
     );
   }
+
+  Widget _picture(ui.Image image) {
+    final radius = BorderRadius.circular(size * 0.05);
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.all(size * 0.04),
+        child: AspectRatio(
+          aspectRatio: image.width / image.height,
+          child: DecoratedBox(
+            decoration: BoxDecoration(borderRadius: radius, boxShadow: _shadow),
+            child: ClipRRect(
+              borderRadius: radius,
+              child: RawImage(image: image, fit: BoxFit.fill, filterQuality: FilterQuality.medium),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Minimized before anybody saw it.
+  Widget _blank() => Padding(
+        padding: EdgeInsets.symmetric(horizontal: size * 0.04, vertical: size * 0.14),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: const Color(0xFFF7F7F9),
+            borderRadius: BorderRadius.circular(size * 0.12),
+            boxShadow: _shadow,
+          ),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: Padding(
+              padding: EdgeInsets.all(size * 0.06),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final c in const [Color(0xFFFF5F57), Color(0xFFFEBC2E), Color(0xFF28C840)])
+                    Padding(
+                      padding: EdgeInsets.only(right: size * 0.03),
+                      child: Container(
+                        width: size * 0.07,
+                        height: size * 0.07,
+                        decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 class _DockLabel extends StatelessWidget {

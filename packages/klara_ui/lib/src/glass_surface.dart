@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
+import 'glass_area.dart';
 import 'glass_settings.dart';
 
 /// A Liquid Glass panel: blurred backdrop, soft tint and a specular rim.
@@ -64,22 +65,24 @@ class GlassSurface extends StatelessWidget {
       decoration: BoxDecoration(borderRadius: borderRadius, boxShadow: shadows),
       child: ClipRRect(
         borderRadius: borderRadius,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
-          child: CustomPaint(
-            foregroundPainter: _RimPainter(borderRadius: borderRadius, dark: s.dark),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    base.withValues(alpha: (alpha + 0.10).clamp(0.0, 1.0)),
-                    base.withValues(alpha: alpha),
-                  ],
+        child: GlassArea(
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+            child: CustomPaint(
+              foregroundPainter: _RimPainter(borderRadius: borderRadius, dark: s.dark),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      base.withValues(alpha: (alpha + 0.10).clamp(0.0, 1.0)),
+                      base.withValues(alpha: alpha),
+                    ],
+                  ),
                 ),
+                child: content,
               ),
-              child: content,
             ),
           ),
         ),

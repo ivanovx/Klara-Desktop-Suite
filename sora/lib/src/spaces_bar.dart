@@ -4,7 +4,7 @@ import 'package:klara_ui/klara_ui.dart';
 
 import 'wallpaper.dart';
 
-/// The Spaces bar at the top of Mission Control: one live miniature per
+/// The Spaces bar at the top of Mission Control: one miniature per
 /// Space (click to switch, drop a window on it to move the window there,
 /// hover × to remove) and a + button to add one.
 class SpacesBar extends StatelessWidget {
@@ -53,6 +53,7 @@ class _SpaceThumbState extends State<_SpaceThumb> {
   @override
   Widget build(BuildContext context) {
     final shell = widget.shell;
+    final pictures = ShellAnchorsScope.maybeOf(context)?.pictures;
     final current = shell.currentSpace == widget.index;
     final scale = widget.size.width / shell.screenSize.width;
     final wins = [
@@ -106,6 +107,15 @@ class _SpaceThumbState extends State<_SpaceThumb> {
                                   borderRadius: BorderRadius.circular(2),
                                   boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 3)],
                                 ),
+                                child: pictures == null
+                                    ? null
+                                    : ListenableBuilder(
+                                        listenable: pictures,
+                                        builder: (context, _) => ClipRRect(
+                                          borderRadius: BorderRadius.circular(2),
+                                          child: RawImage(image: pictures[w.id], fit: BoxFit.fill, filterQuality: FilterQuality.medium),
+                                        ),
+                                      ),
                               ),
                             ),
                         ]),

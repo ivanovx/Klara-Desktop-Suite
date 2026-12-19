@@ -17,7 +17,14 @@
 //   idle      {}                           no input for the time Sora asked for
 // Sora → compositor:
 //   hello                                  → {width, height}; re-sends map
-//   layout    {windows: [{id, x, y, w, h}]} visible content rects, bottom→top
+//   layout    {serial, windows: [{id, x, y, w, h, open: [x, y, w, h, …]}],
+//              draw: [{id, slow, hold}]}
+//              windows: content rects of the clients on screen, bottom→top.
+//              Sora leaves a hole there or, if `open` is given, draws the
+//              client itself; `open` are the boxes where it lies uncovered and
+//              gets the pointer. draw: clients whose picture Sora needs, now
+//              and on each change (see content.c). hold: Sora is about to take
+//              over from the hole, the client should not draw on meanwhile
 //   configure {id, width, height}          ask the client for a new size
 //   state     {id, activated, maximized, fullscreen}
 //   focus     {id | null}                  keyboard focus (null = Sora)
@@ -30,6 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_server_decoration.h>
@@ -152,6 +160,20 @@ struct klara_toplevel *shell_toplevel_by_id(struct klara_server *s, uint32_t id)
 	return NULL;
 }
 
+struct klara_toplevel *shell_toplevel_of(struct klara_server *s, struct wlr_surface *surface) {
+	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+	struct wlr_xdg_surface *xdg = wlr_xdg_surface_try_from_wlr_surface(root);
+	while (xdg && xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && xdg->popup->parent) {
+		xdg = wlr_xdg_surface_try_from_wlr_surface(wlr_surface_get_root_surface(xdg->popup->parent));
+	}
+	if (!xdg) return NULL;
+	struct klara_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (t->xdg->base == xdg) return t;
+	}
+	return NULL;
+}
+
 void shell_focus(struct klara_server *s, uint32_t id) {
 	if (s->locked) id = 0;
 	struct klara_toplevel *prev = s->focused_id ? shell_toplevel_by_id(s, s->focused_id) : NULL;
@@ -179,16 +201,46 @@ static void on_map(struct wl_listener *l, void *data) {
 	t->width = 0; // forget who drew the title bar last time
 	t->own_title = draws_own_title(t);
 	t->mapped = true;
+	t->hide_at = 0;
 	// The scene shows it now; it stays hidden until Sora has a place for it.
 	wlr_scene_node_set_enabled(&t->tree->node, false);
 	send_map(t);
+	content_mapped(t);
+}
+
+// The last picture of a window that is gone, shown where it was until Sora
+// has closed the hole.
+struct klara_ghost {
+	struct wl_list link;
+	uint32_t id, hide_at; // 0 = still in the layout
+	struct wlr_scene_buffer *node;
+};
+
+static void ghost_destroy(struct klara_ghost *g) {
+	wl_list_remove(&g->link);
+	wlr_scene_node_destroy(&g->node->node);
+	free(g);
+}
+
+static void leave_ghost(struct klara_toplevel *t, struct wlr_buffer *picture) {
+	struct klara_ghost *g = calloc(1, sizeof(*g));
+	g->id = t->id;
+	g->node = wlr_scene_buffer_create(t->server->clients_tree, picture);
+	wlr_scene_buffer_set_dest_size(g->node, t->width, t->height);
+	wlr_scene_node_set_position(&g->node->node, t->x, t->y);
+	wlr_scene_node_place_above(&g->node->node, &t->tree->node);
+	wl_list_insert(&t->server->ghosts, &g->link);
 }
 
 static void on_unmap(struct wl_listener *l, void *data) {
 	(void)data;
 	struct klara_toplevel *t = wl_container_of(l, t, unmap);
+	struct wlr_buffer *picture = content_unmapped(t);
+	if (picture && t->placed) leave_ghost(t, picture);
+	if (picture) wlr_buffer_drop(picture);
 	t->mapped = false;
 	t->placed = false;
+	t->open_count = 0;
 	wlr_scene_node_set_enabled(&t->tree->node, false);
 	wlr_scene_node_set_enabled(&t->popup_tree->node, false);
 	if (t->server->focused_id == t->id) shell_focus(t->server, 0);
@@ -300,6 +352,8 @@ static void on_destroy(struct wl_listener *l, void *data) {
 	struct klara_toplevel *t = wl_container_of(l, t, destroy);
 	struct klara_server *s = t->server;
 	if (s->focused_id == t->id) s->focused_id = 0;
+	content_detach(t);
+	free(t->open);
 	t->xdg->base->surface->data = NULL;
 	wl_list_remove(&t->map.link);
 	wl_list_remove(&t->unmap.link);
@@ -428,6 +482,7 @@ static void on_new_xdg_surface(struct wl_listener *l, void *data) {
 	t->set_app_id.notify = on_app_id;
 	wl_signal_add(&t->xdg->events.set_app_id, &t->set_app_id);
 	wl_list_insert(&s->toplevels, &t->link);
+	content_attach(t);
 }
 
 static struct wl_listener new_decoration, new_kde_decoration;
@@ -499,6 +554,8 @@ static void on_new_kde_decoration(struct wl_listener *l, void *data) {
 
 void shell_init(struct klara_server *s) {
 	wl_list_init(&s->toplevels);
+	wl_list_init(&s->ghosts);
+	content_init(s);
 	s->xdg_shell = wlr_xdg_shell_create(s->display, 3);
 	s->new_xdg_surface.notify = on_new_xdg_surface;
 	wl_signal_add(&s->xdg_shell->events.new_surface, &s->new_xdg_surface);
@@ -514,14 +571,53 @@ void shell_init(struct klara_server *s) {
 
 // ── calls from Sora ───────────────────────────────────────────────────────
 
+static void read_open(struct klara_toplevel *t, const struct json *list) {
+	int n = 0;
+	for (const struct json *v = list ? list->child : NULL; v; v = v->next) n++;
+	n /= 4;
+	if (!n) return;
+	struct wlr_box *open = realloc(t->open, n * sizeof(*open));
+	if (!open) return;
+	t->open = open;
+	const struct json *v = list->child;
+	for (int i = 0; i < n; i++) {
+		int *side[] = {&open[i].x, &open[i].y, &open[i].width, &open[i].height};
+		for (int j = 0; j < 4; j++, v = v->next) *side[j] = (int)json_num(v, 0);
+	}
+	t->open_count = n;
+}
+
+static bool is_above(struct wlr_scene_node *node, struct wlr_scene_node *other) {
+	struct wlr_scene_node *n;
+	wl_list_for_each_reverse(n, &node->parent->children, link) {
+		if (n == node) return true;
+		if (n == other) return false;
+	}
+	return false;
+}
+
 static void apply_layout(struct klara_server *s, const struct json *args) {
 	struct klara_toplevel *t;
+	struct klara_ghost *g;
+	s->layout_serial = (uint32_t)json_num(json_get(args, "serial"), 0);
 	wl_list_for_each(t, &s->toplevels, link) {
 		t->placed = false;
+		t->open_count = 0;
+	}
+	// Gone from the layout means gone from the frame Sora draws now. One that
+	// was begun before may still come first, with the hole.
+	const uint32_t hide_at = s->frames_shown + 2;
+	wl_list_for_each(g, &s->ghosts, link) {
+		if (!g->hide_at) g->hide_at = hide_at;
 	}
 	const struct json *wins = json_get(args, "windows");
+	struct klara_toplevel *below = NULL;
 	for (const struct json *w = wins ? wins->child : NULL; w; w = w->next) {
-		t = shell_toplevel_by_id(s, (uint32_t)json_num(json_get(w, "id"), 0));
+		uint32_t id = (uint32_t)json_num(json_get(w, "id"), 0);
+		wl_list_for_each(g, &s->ghosts, link) {
+			if (g->id == id) g->hide_at = 0;
+		}
+		t = shell_toplevel_by_id(s, id);
 		if (!t || !t->mapped) continue;
 		// This is the window proper: the scene itself puts a shadow the client
 		// draws outside of it.
@@ -529,15 +625,60 @@ static void apply_layout(struct klara_server *s, const struct json *args) {
 		t->y = (int)json_num(json_get(w, "y"), 0);
 		wlr_scene_node_set_position(&t->tree->node, t->x, t->y);
 		wlr_scene_node_set_position(&t->popup_tree->node, t->x, t->y);
-		// Order follows the list: later entries are higher.
-		wlr_scene_node_raise_to_top(&t->tree->node);
+		// Order follows the list: later entries are higher. Those that are
+		// right stay where they are, so that a window which is about to be
+		// hidden keeps its place among them until then.
+		if (below && !is_above(&t->tree->node, &below->tree->node)) {
+			wlr_scene_node_place_above(&t->tree->node, &below->tree->node);
+		}
 		wlr_scene_node_raise_to_top(&t->popup_tree->node);
+		below = t;
 		t->placed = true;
+		read_open(t, json_get(w, "open"));
 	}
 	wl_list_for_each(t, &s->toplevels, link) {
-		wlr_scene_node_set_enabled(&t->tree->node, t->placed);
+		if (t->placed) wlr_scene_node_set_enabled(&t->tree->node, true);
+		else if (t->tree->node.enabled && !t->hide_at) t->hide_at = hide_at;
+		if (t->placed) t->hide_at = 0;
 		wlr_scene_node_set_enabled(&t->popup_tree->node, t->placed);
+		const struct json *d = json_get(args, "draw");
+		for (d = d ? d->child : NULL; d; d = d->next) {
+			if ((uint32_t)json_num(json_get(d, "id"), 0) == t->id) break;
+		}
+		const struct json *slow = d ? json_get(d, "slow") : NULL;
+		const struct json *hold = d ? json_get(d, "hold") : NULL;
+		content_want(t, d != NULL, slow && slow->type == JSON_BOOL && slow->boolean);
+		const bool held = hold && hold->type == JSON_BOOL && hold->boolean;
+		if (t->content.held && !held) {
+			struct wlr_scene_output *so; // nothing else may ask for a frame
+			wl_list_for_each(so, &s->scene->outputs, link) wlr_output_schedule_frame(so->output);
+		}
+		t->content.held = held;
 	}
+}
+
+void shell_frame_shown(struct klara_server *s) {
+	struct klara_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (!t->hide_at || (int32_t)(s->frames_shown - t->hide_at) < 0) continue;
+		t->hide_at = 0;
+		wlr_scene_node_set_enabled(&t->tree->node, false);
+	}
+	struct klara_ghost *g, *tmp;
+	wl_list_for_each_safe(g, tmp, &s->ghosts, link) {
+		if (g->hide_at && (int32_t)(s->frames_shown - g->hide_at) >= 0) ghost_destroy(g);
+	}
+}
+
+struct klara_toplevel *shell_drawn_at(struct klara_server *s, double x, double y) {
+	struct klara_toplevel *t;
+	wl_list_for_each(t, &s->toplevels, link) {
+		if (!t->placed) continue;
+		for (int i = 0; i < t->open_count; i++) {
+			if (wlr_box_contains_point(&t->open[i], x, y)) return t;
+		}
+	}
+	return NULL;
 }
 
 void shell_set_locked(struct klara_server *s, bool locked) {
@@ -547,7 +688,7 @@ void shell_set_locked(struct klara_server *s, bool locked) {
 	if (locked) {
 		shell_focus(s, 0);
 		input_release_clients(s);
-	} // unlocked: Sora sends the new focus
+	} else content_unlocked(s); // Sora sends the new focus
 }
 
 void shell_handle_call(struct klara_server *s, const char *method, const struct json *args, char **result) {

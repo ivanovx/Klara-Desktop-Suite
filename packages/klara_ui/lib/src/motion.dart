@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 
+import 'window_pictures.dart';
+
 /// Klara motion: everything that moves uses springs, so an animation that
 /// is interrupted keeps its velocity instead of restarting.
 abstract final class KlaraMotion {
@@ -31,6 +33,9 @@ class ShellAnchors {
   final Map<String, Rect> _rects = {};
   final ValueNotifier<Set<String>> inFlight = ValueNotifier(const {});
 
+  /// What the windows looked like when they were last on screen.
+  final WindowPictures pictures = WindowPictures();
+
   /// Global rect of a tile, if visible.
   Rect? operator [](String key) => _rects[key];
 
@@ -47,7 +52,10 @@ class ShellAnchors {
     if (!setEquals(next, inFlight.value)) inFlight.value = next;
   }
 
-  void dispose() => inFlight.dispose();
+  void dispose() {
+    inFlight.dispose();
+    pictures.dispose();
+  }
 }
 
 class ShellAnchorsScope extends InheritedWidget {

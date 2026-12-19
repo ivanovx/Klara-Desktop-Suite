@@ -107,23 +107,14 @@ static struct wlr_surface *client_at(struct klara_server *s, double lx, double l
 	struct wlr_scene_node *node = wlr_scene_node_at(&s->popups_tree->node, lx, ly, sx, sy);
 	if (!node && flutter_alpha_at(s, lx, ly) == 0)
 		node = wlr_scene_node_at(&s->clients_tree->node, lx, ly, sx, sy);
+	if (!node) {
+		// No hole, but it may be a window that Sora draws.
+		struct klara_toplevel *t = shell_drawn_at(s, lx, ly);
+		if (t) node = wlr_scene_node_at(&t->tree->node, lx, ly, sx, sy);
+	}
 	if (!node || node->type != WLR_SCENE_NODE_BUFFER) return NULL;
 	struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
 	return ss ? ss->surface : NULL;
-}
-
-static struct klara_toplevel *toplevel_of(struct klara_server *s, struct wlr_surface *surface) {
-	struct wlr_surface *root = wlr_surface_get_root_surface(surface);
-	struct wlr_xdg_surface *xdg = wlr_xdg_surface_try_from_wlr_surface(root);
-	while (xdg && xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && xdg->popup->parent) {
-		xdg = wlr_xdg_surface_try_from_wlr_surface(wlr_surface_get_root_surface(xdg->popup->parent));
-	}
-	if (!xdg) return NULL;
-	struct klara_toplevel *t;
-	wl_list_for_each(t, &s->toplevels, link) {
-		if (t->xdg->base == xdg) return t;
-	}
-	return NULL;
 }
 
 static void pointer_to_flutter(struct klara_server *s, uint32_t time) {
@@ -138,7 +129,7 @@ static void pointer_to_flutter(struct klara_server *s, uint32_t time) {
 // button that is held. Only for the window that was pressed.
 void input_hand_over(struct klara_toplevel *t, const char *method, const char *args) {
 	struct klara_server *s = t->server;
-	if (s->grab != GRAB_CLIENT || !grab_surface || toplevel_of(s, grab_surface) != t) return;
+	if (s->grab != GRAB_CLIENT || !grab_surface || shell_toplevel_of(s, grab_surface) != t) return;
 	s->grab = GRAB_FLUTTER;
 	grab_surface = NULL;
 	handed_over = true;
@@ -210,7 +201,7 @@ static void on_button(struct wl_listener *l, void *data) {
 			grab_origin_x = x - sx;
 			grab_origin_y = y - sy;
 			wlr_seat_pointer_notify_enter(s->seat, surface, sx, sy);
-			struct klara_toplevel *t = toplevel_of(s, surface);
+			struct klara_toplevel *t = shell_toplevel_of(s, surface);
 			if (t) {
 				char args[32];
 				snprintf(args, sizeof(args), "{\"id\":%u}", t->id);

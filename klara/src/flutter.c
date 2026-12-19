@@ -4,9 +4,10 @@
 // Rendering uses the engine's software renderer for now: every frame arrives
 // as a premultiplied ARGB8888 pixel buffer on the raster thread, is handed to
 // the main thread and shown as a wlr_scene_buffer. It works on any wlroots
-// renderer (also pixman, e.g. under WSLg). The GL path (Flutter renders into
-// a dmabuf we scan out, client buffers become external textures) replaces
-// this later without changing the Dart side.
+// renderer (also pixman, e.g. under WSLg). Client windows that Sora draws
+// reach it as pixels too (content.c). A GL path (Flutter renders into a
+// dmabuf we scan out, client buffers become external textures) would save
+// these copies.
 #define _GNU_SOURCE
 #include <drm_fourcc.h>
 #include <linux/input-event-codes.h>
@@ -91,6 +92,8 @@ static void show_pending_frame(struct klara_server *s) {
 	wlr_buffer_drop(&f->base); // we are done producing it
 	if (s->current_frame) wlr_buffer_unlock(&s->current_frame->base);
 	s->current_frame = f;
+	s->frames_shown++;
+	shell_frame_shown(s);
 }
 
 int flutter_alpha_at(struct klara_server *s, double x, double y) {
@@ -197,6 +200,23 @@ void flutter_invoke(struct klara_server *s, const char *method, const char *args
 	jbuf_printf(&b, ",\"args\":%s}", args_json ? args_json : "null");
 	send_message(s, "klara/shell", b.data);
 	free(b.data);
+}
+
+bool flutter_send_binary(struct klara_server *s, const char *channel,
+		const uint8_t *data, size_t size, FlutterDataCallback answer, void *user_data) {
+	if (!s->engine) return false;
+	FlutterPlatformMessageResponseHandle *handle = NULL;
+	if (FlutterPlatformMessageCreateResponseHandle(s->engine, answer, user_data, &handle) != kSuccess) return false;
+	FlutterPlatformMessage msg = {
+		.struct_size = sizeof(FlutterPlatformMessage),
+		.channel = channel,
+		.message = data,
+		.message_size = size,
+		.response_handle = handle,
+	};
+	bool ok = FlutterEngineSendPlatformMessage(s->engine, &msg) == kSuccess;
+	FlutterPlatformMessageReleaseResponseHandle(s->engine, handle);
+	return ok;
 }
 
 // Tiny reader for the StandardMessageCodec (flutter/mousecursor only).

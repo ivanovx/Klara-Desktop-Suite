@@ -46,6 +46,24 @@ static void update_size(struct klara_server *s, struct wlr_output *o) {
 	flutter_send_metrics(s);
 }
 
+struct frame_done {
+	struct klara_server *server;
+	struct wlr_scene_output *output;
+	struct timespec now;
+};
+
+// As wlr_scene_output_send_frame_done, but not to clients that Sora is just
+// about to draw: the picture it gets should still be what is on screen.
+static void send_frame_done(struct wlr_scene_buffer *buffer, int sx, int sy, void *data) {
+	(void)sx; (void)sy;
+	struct frame_done *d = data;
+	if (buffer->primary_output != d->output) return;
+	struct wlr_scene_surface *ss = wlr_scene_surface_try_from_buffer(buffer);
+	struct klara_toplevel *t = ss ? shell_toplevel_of(d->server, ss->surface) : NULL;
+	if (t && t->content.held && t->placed) return;
+	wlr_scene_buffer_send_frame_done(buffer, &d->now);
+}
+
 static void output_frame(struct wl_listener *l, void *data) {
 	(void)data;
 	struct klara_output *o = wl_container_of(l, o, frame);
@@ -53,7 +71,8 @@ static void output_frame(struct wl_listener *l, void *data) {
 	wlr_scene_output_commit(so, NULL);
 	struct timespec now;
 	clock_gettime(CLOCK_MONOTONIC, &now);
-	wlr_scene_output_send_frame_done(so, &now);
+	struct frame_done d = {o->server, so, now};
+	wlr_scene_output_for_each_buffer(so, send_frame_done, &d);
 }
 
 static void output_request_state(struct wl_listener *l, void *data) {

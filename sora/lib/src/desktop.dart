@@ -45,6 +45,12 @@ class _DesktopState extends State<Desktop> {
   bool _revealDock = false;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.shell case final WaylandShell s) s.layout.glass = GlassArea.onScreen;
+  }
+
+  @override
   void dispose() {
     _anchors.dispose();
     super.dispose();
@@ -76,7 +82,7 @@ class _DesktopState extends State<Desktop> {
     return w != null && shell is WaylandShell && shell.isClientWindow(w.id) && !shell.hasOwnTitleBar(w.id);
   }
 
-  /// On Klara: the hole through which a Wayland client shows.
+  /// On Klara: where a Wayland client shows.
   Widget? _clientBody(ShellWindow window, ValueListenable<bool> live) {
     final shell = widget.shell;
     if (shell is! WaylandShell) return null;
@@ -85,8 +91,13 @@ class _DesktopState extends State<Desktop> {
     return ClientDragArea(
       shell: shell,
       windowId: window.id,
-      child: ClientSurface(clientId: id, layout: shell.layout, live: live),
+      child: ClientSurface(clientId: id, layout: shell.layout, live: live, rounded: !window.fullscreen),
     );
+  }
+
+  Future<void>? _prepareContent(Iterable<int> windowIds) {
+    final shell = widget.shell;
+    return shell is WaylandShell ? shell.prepareContent(windowIds) : null;
   }
 
   static EdgeInsets _exposeInsets(bool missionControl) => EdgeInsets.fromLTRB(
@@ -139,6 +150,7 @@ class _DesktopState extends State<Desktop> {
                     contents: _contents,
                     exposeInsets: _exposeInsets,
                     clientBody: _clientBody,
+                    prepareContent: _prepareContent,
                     revealTitle: _revealPane,
                   ),
                 ),
