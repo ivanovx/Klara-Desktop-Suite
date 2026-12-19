@@ -8,8 +8,9 @@
 | **Sora** | десктоп обвивката (`sora/`) |
 | **Dock** | `packages/klara_dock` |
 | **Pane** | горният панел с менюта (`packages/klara_pane`) |
-| **Skal** | терминал и shell |
-| **Pod** | контейнер за приложения |
+| **Skal** | терминалът: табове, панели, търсене, профили (`packages/klara_skal`, `skal/`) |
+| **Pod** | инсталира и управлява AppImage приложенията ([Pod/README.md](Pod/README.md)) |
+| **Сесия** | вход, изход, заключване и акаунти ([session/README.md](session/README.md)) |
 
 Архитектура и поведение: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Спецификации: [specs/](specs/).
 
@@ -27,8 +28,11 @@ Dev клавиши: `Ctrl+Shift+T` включва и изключва Reduce Tra
 `Space` Quick Look, `Esc` затваря. Всички клавиши на Finder са в
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-Finder показва истинските папки на потребителя (Desktop, Home, Downloads…)
-само за четене: нищо не се мести, преименува или трие.
+`F4` отваря Launchpad, `Super+Ctrl+Q` заключва, `Super+Shift+Q` е изход.
+
+**Внимание:** Finder работи с истинските файлове на потребителя: мести,
+преименува и трие. Повечето действия се връщат с `Ctrl+Z`; изпразването на
+коша и „Delete Immediately“ не се връщат.
 Двете настройки са и в менюто на Control Center в Pane.
 
 ## Klara: истински композитор (Linux / WSLg)
@@ -40,17 +44,20 @@ Wayland клиентите се показват в прозорци с рамк
 klara/tools/fetch-engine.sh
 meson setup klara/build klara && ninja -C klara/build
 (cd sora && flutter build bundle --debug)
+(cd Pod && go build -o bin/ ./cmd/...)      # AppImage и сесията, Go 1.27
 klara/tools/run-nested.sh -s klara/build/klara-demo-client
 ```
 
+Като истинска сесия с екран за вход: [session/README.md](session/README.md).
 Зависимостите и подробностите са в
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#klara--композиторът).
 
 ## Тестове
 
 ```sh
-cd packages/klara_dock && flutter test   # също klara_core, klara_finder, klara_wayland, sora
+cd packages/klara_dock && flutter test   # също klara_core, klara_finder, klara_wayland, klara_pod, klara_session, klara_skal, klara_vt, sora
 flutter analyze sora packages
+(cd Pod && go test -race ./...)       # ttbusd, appd и sessiond
 meson test -C klara/build              # C тестовете на Klara (в Linux)
 ```
 

@@ -124,6 +124,7 @@ class SimulatedShell extends ShellController {
 
   @override
   void launch(String appId) {
+    if (appId == launcherAppId) return setLaunchpad(true);
     if (_running.containsKey(appId)) {
       activate(appId);
       return;
@@ -176,6 +177,7 @@ class SimulatedShell extends ShellController {
   void quit(String appId) {
     final app = appById(appId);
     if (app == null) return;
+    if (closeHeldBack(appId, [for (final w in _windows) if (w.appId == appId) w.id])) return;
     _windows.removeWhere((w) => w.appId == appId);
     if (!app.persistent) {
       _launchTimers.remove(appId)?.cancel();
@@ -225,6 +227,7 @@ class SimulatedShell extends ShellController {
   @override
   void closeWindow(int windowId) {
     final w = _byId(windowId);
+    if (w != null && closeHeldBack(w.appId, [windowId])) return;
     _windows.removeWhere((w) => w.id == windowId);
     if (w != null && w.appId == _focused && _topWindowOf(w.appId) == null) _focusTopmost();
     notifyListeners();
@@ -399,6 +402,22 @@ class SimulatedShell extends ShellController {
     if (appById(app.id) == null) _catalog.add(app);
   }
 
+  /// Add an app or replace its entry (installed, updated).
+  @protected
+  void putApp(AppEntry app) {
+    final i = _catalog.indexWhere((a) => a.id == app.id);
+    i < 0 ? _catalog.add(app) : _catalog[i] = app;
+    notifyListeners();
+  }
+
+  /// Forget an app (uninstalled), also in the Dock.
+  @protected
+  void removeApp(String appId) {
+    _catalog.removeWhere((a) => a.id == appId);
+    _pinned.remove(appId);
+    notifyListeners();
+  }
+
   /// Set (or clear, with null) an app's run state without opening windows.
   @protected
   void setRunState(String appId, AppRunState? state) {
@@ -429,7 +448,7 @@ class SimulatedShell extends ShellController {
       id: n,
       appId: appId,
       title: title ?? appById(appId)?.name ?? appId,
-      rect: rect ?? Rect.fromLTWH(180 + cascade, 90 + cascade, 760, 470),
+      rect: rect ?? Offset(180 + cascade, 90 + cascade) & (appById(appId)?.windowSize ?? const Size(760, 470)),
       space: _space,
     ));
     return n;

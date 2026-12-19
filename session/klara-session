@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# The Klara desktop of one person, from log in to log out. Started by greetd
+# (see klara-greeter) or by any other login manager (klara.desktop).
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../share/klara/klara-env.sh"
+
+export XDG_CURRENT_DESKTOP=Klara XDG_SESSION_DESKTOP=klara XDG_SESSION_TYPE=wayland
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+	echo "klara-session: XDG_RUNTIME_DIR is not set; log in through PAM (logind)" >&2
+	exit 1
+fi
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ ! -S "$XDG_RUNTIME_DIR/bus" ] && command -v dbus-run-session >/dev/null; then
+	exec dbus-run-session -- "$0" "$@"
+fi
+
+# The daemons run inside the login session, so they end with it. One that
+# crashes comes back: without sessiond a locked screen could not be opened.
+pids=()
+keep() {
+	(
+		child=
+		trap 'trap - TERM; [ -z "$child" ] || kill "$child" 2>/dev/null; exit 0' TERM
+		while :; do
+			"$here/$1" & child=$!
+			wait "$child" && exit 0 # stopped on purpose
+			sleep 1 & child=$!
+			wait "$child"
+		done
+	) &
+	pids+=($!)
+}
+cleanup() { [ ${#pids[@]} -eq 0 ] || kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null; }
+trap cleanup EXIT
+trap 'exit 143' TERM HUP INT
+for d in ttbusd appd sessiond; do
+	[ -x "$here/$d" ] && keep "$d"
+done
+
+# Programs started by D-Bus or systemd have to find this screen too.
+run_klara -s 'command -v dbus-update-activation-environment >/dev/null && dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_ID' "$@" &   # its own process: exec replaces the subshell
+klara=$!
+pids+=("$klara")
+wait "$klara"

@@ -228,6 +228,8 @@ class _RenameFieldState extends State<RenameField> {
             selectionColor: KlaraTokens.accent.withValues(alpha: 0.3),
             textAlign: widget.center ? TextAlign.center : TextAlign.left,
             maxLines: 1,
+            // Keep the stem selected, not the whole name.
+            selectAllOnFocus: false,
             onSubmitted: (_) => _commit(),
           ),
         ),

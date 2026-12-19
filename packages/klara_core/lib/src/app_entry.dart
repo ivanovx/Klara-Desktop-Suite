@@ -1,3 +1,5 @@
+import 'dart:ui' show Size;
+
 import 'package:flutter/foundation.dart';
 
 import 'menu.dart';
@@ -5,6 +7,12 @@ import 'menu.dart';
 /// Id of the file manager. It is always running and cannot be quit:
 /// it is the fallback focus context of the desktop.
 const String finderAppId = 'finder';
+
+/// The Dock icon that opens the grid of all apps; not a real app.
+const String launcherAppId = 'launcher';
+
+/// System Settings, drawn by the shell.
+const String settingsAppId = 'settings';
 
 /// An installed application, as the Dock and Pane see it.
 @immutable
@@ -19,6 +27,7 @@ class AppEntry {
     this.editMenu = StandardMenus.edit,
     this.viewMenu = StandardMenus.view,
     this.exec,
+    this.windowSize,
   });
 
   final String id;
@@ -42,6 +51,9 @@ class AppEntry {
   /// Command line that starts the app as a Wayland client under Klara
   /// (argv, no shell). Null: the app is simulated or runs in-process.
   final List<String>? exec;
+
+  /// Size of a new window the shell draws itself.
+  final Size? windowSize;
 
   List<MenuBarMenu> get menus =>
       StandardMenus.standard(name, canQuit: !persistent, middle: extraMenus, fileMenu: fileMenu, editMenu: editMenu, viewMenu: viewMenu);

@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:klara_core/klara_core.dart';
+import 'package:klara_pod/klara_pod.dart';
 
 import 'finder_state.dart';
 
@@ -214,12 +216,16 @@ class FinderService extends ChangeNotifier {
     required this.files,
     FileOps? ops,
     DesktopApps? apps,
-    this.terminal = const ['foot'],
+    this.pods,
+    this.terminal = const ['skal'],
+    this.onOpenTerminal,
   })  : ops = ops ?? FileOps(),
         _apps = apps,
         desktop = DesktopModel(files) {
     shell.registerMenuHandler(finderAppId, handleMenu);
     shell.addListener(_onShell);
+    _podEvents = pods?.events.listen(_onPod);
+    pods?.addListener(_onPods);
     _watchTrash();
   }
 
@@ -228,8 +234,16 @@ class FinderService extends ChangeNotifier {
   final FileOps ops;
   final DesktopModel desktop;
 
+  /// Installed AppImages (Applications) and installing more.
+  final PodService? pods;
+  StreamSubscription<PodEvent>? _podEvents;
+  List<String> _podLook = const [];
+
   /// argv prefix for `Terminal=true` apps and "Open in Terminal".
   final List<String> terminal;
+
+  /// Opens a terminal window in a folder; null starts [terminal].
+  final void Function(String dir)? onOpenTerminal;
   final Map<int, FinderWindowState> _states = {};
 
   DesktopApps? _apps;
@@ -260,6 +274,9 @@ class FinderService extends ChangeNotifier {
 
   InfoState? _info;
   InfoState? get info => _info;
+
+  /// Quick Look or Get Info is over the windows.
+  bool get overlayOpen => _info != null || _quickLook != null;
 
   OperationProgress? _progress;
   OperationProgress? get progress => _progress;
@@ -330,6 +347,9 @@ class FinderService extends ChangeNotifier {
       await alert('“${e.displayName}” is in the Trash.', 'To use this item, first drag it out of the Trash.');
       return;
     }
+    final installed = pods?.appAt(e.path);
+    if (installed != null) return pods!.launch(installed.packageId);
+    if (e.kind == FileKind.appImage && (pods?.available ?? false)) return _openImage(e);
     if (e.name.endsWith('.desktop')) {
       final app = parseDesktopEntry(e.name, e.path, await File(e.path).readAsString());
       if (app != null) return _launch(app, const []);
@@ -342,7 +362,7 @@ class FinderService extends ChangeNotifier {
       return;
     }
     final mime = apps.mimeTypeOf(e.path);
-    final app = apps.defaultAppFor(mime);
+    final app = apps.defaultAppFor(mime) ?? _podAppsFor(mime).firstOrNull;
     if (app != null) return _launch(app, [e.path]);
     if (e.executable || e.kind == FileKind.appImage) {
       final (b, _) = await ask(FinderDialog(
@@ -365,7 +385,8 @@ class FinderService extends ChangeNotifier {
     if (entries.isEmpty) return const [];
     List<DesktopApp>? common;
     for (final e in entries) {
-      final list = apps.appsFor(apps.mimeTypeOf(e.path, isDir: e.isDir));
+      final mime = apps.mimeTypeOf(e.path, isDir: e.isDir);
+      final list = [...apps.appsFor(mime), ..._podAppsFor(mime)];
       common = common == null ? list : [for (final a in common) if (list.contains(a)) a];
     }
     return common ?? const [];
@@ -373,11 +394,122 @@ class FinderService extends ChangeNotifier {
 
   Future<void> openWith(DesktopApp app, List<FileEntry> entries) => _launch(app, [for (final e in entries) e.path]);
 
-  Future<void> _launch(DesktopApp app, List<String> paths) =>
-      _guard(() => apps.launch(app, paths, terminal: terminal));
+  Future<void> _launch(DesktopApp app, List<String> paths) async {
+    if (app.id.startsWith(_podPrefix)) {
+      for (final p in paths) {
+        await pods?.launch(app.id.substring(_podPrefix.length), uri: Uri.file(p).toString());
+      }
+      return;
+    }
+    await _guard(() => apps.launch(app, paths, terminal: terminal));
+  }
+
+  // ── AppImages ────────────────────────────────────────────────────────────
+
+  static const _podPrefix = 'pod:';
+
+  /// Installed AppImages that open [mime], for Open With.
+  List<DesktopApp> _podAppsFor(String mime) => [
+        for (final a in pods?.apps ?? const <PodApp>[])
+          if (a.mimeTypes.contains(mime))
+            DesktopApp(id: '$_podPrefix${a.packageId}', name: a.name, exec: '', path: a.filePath, icon: a.iconPath ?? 'application-x-executable'),
+      ];
+
+  static bool _isImage(String path) => path.toLowerCase().endsWith('.appimage');
+
+  /// Opening an AppImage outside Applications: like opening a .dmg, offer
+  /// to put the app where it belongs.
+  Future<void> _openImage(FileEntry e) async {
+    final (b, _) = await ask(FinderDialog(
+      title: '“${e.displayName}” is an application that isn’t installed.',
+      message: 'Install it to copy it to your Applications folder. Only install applications you trust.',
+      buttons: const ['Cancel', 'Install'],
+      cancelButton: 0,
+      defaultButton: 1,
+      icon: 'application-x-executable',
+    ));
+    if (b == 1) await installApps([e.path]);
+  }
+
+  /// Copies AppImages into Applications and shows them there.
+  Future<void> installApps(List<String> paths) async {
+    final done = <String>[];
+    for (final p in paths) {
+      await _run('Installing “${files.nameOf(p)}”', () async {
+        try {
+          final app = await _install(p);
+          if (app != null) done.add(app.filePath);
+        } on BusException catch (e) {
+          await alert('“${files.nameOf(p)}” can’t be installed.', e.message);
+        }
+      });
+    }
+    if (done.isEmpty) return;
+    final dir = pathOf(Place.applications);
+    if (_states.values.any((s) => s.path == dir)) {
+      _selectIn(dir, done);
+    } else {
+      openFolder(dir, select: done);
+    }
+  }
+
+  Future<PodApp?> _install(String path) async {
+    try {
+      return await pods!.install(path);
+    } on BusException catch (e) {
+      if (e.code != 'already_installed') rethrow;
+      final d = e.detail ?? const {};
+      String version(String key) => (d[key] as String? ?? '').isEmpty ? 'unknown version' : 'version ${d[key]}';
+      final (b, _) = await ask(FinderDialog(
+        title: '“${d['name'] ?? files.nameOf(path)}” is already installed.',
+        message: 'Replace ${version('installed_version')} with ${version('new_version')}?',
+        buttons: const ['Cancel', 'Replace'],
+        cancelButton: 0,
+        defaultButton: 1,
+      ));
+      return b == 1 ? pods!.install(path, replace: true) : null;
+    }
+  }
+
+  Future<void> uninstallApp(PodApp app) async {
+    final (b, _) = await ask(FinderDialog(
+      title: 'Are you sure you want to uninstall “${app.name}”?',
+      message: '${app.isRunning ? 'It is open and will quit without saving. ' : ''}The application will be deleted immediately. Your documents and its settings stay.',
+      buttons: const ['Cancel', 'Uninstall'],
+      cancelButton: 0,
+      defaultButton: 1,
+    ));
+    if (b != 1) return;
+    await _run('Uninstalling “${app.name}”', () async {
+      try {
+        await pods!.uninstall(app.packageId);
+      } on BusException catch (e) {
+        await alert('“${app.name}” can’t be uninstalled.', e.message);
+      }
+    });
+  }
+
+  void _onPod(PodEvent e) {
+    if (e is! PodLaunchFailed) return;
+    final name = pods?.app(e.packageId)?.name ?? e.packageId;
+    // The last lines usually say what went wrong.
+    final lines = e.detail.trim().split('\n');
+    final tail = lines.skip(lines.length > 6 ? lines.length - 6 : 0).join('\n');
+    alert('“$name” can’t be opened.', tail.isEmpty ? 'It quit unexpectedly (${e.reason}).' : tail);
+  }
+
+  /// Names and icons in Applications come from the catalog.
+  void _onPods() {
+    final look = [for (final a in pods!.apps) '${a.filePath}|${a.name}|${a.iconPath}'];
+    if (listEquals(look, _podLook)) return;
+    _podLook = look;
+    _refreshAll();
+  }
 
   /// Opens a terminal in [dir] (the folder's context menu).
   Future<void> openTerminal(String dir) => _guard(() async {
+        final open = onOpenTerminal;
+        if (open != null) return open(dir);
         await Process.start(terminal.first, terminal.sublist(1), workingDirectory: dir, mode: ProcessStartMode.detached);
       });
 
@@ -448,9 +580,11 @@ class FinderService extends ChangeNotifier {
   /// index and the Apply to All state.
   Future<(int, bool)> ask(FinderDialog d) {
     _dialogs.add(d);
+    shell.setModal(this, true);
     notifyListeners();
     return d._done.future.whenComplete(() {
       _dialogs.remove(d);
+      shell.setModal(this, _dialogs.isNotEmpty);
       notifyListeners();
     });
   }
@@ -728,7 +862,13 @@ class FinderService extends ChangeNotifier {
   /// Drops [paths] into [destDir]: a move, or a copy with [copy] (⌥ held).
   Future<void> drop(List<String> paths, String destDir, {bool copy = false}) async {
     if (isTrash(destDir)) return moveToTrash([for (final p in paths) FileEntry(path: p, name: files.nameOf(p), isDir: false)]);
-    final sources = [for (final p in paths) if (files.parentOf(p) != destDir || copy) p];
+    var sources = [for (final p in paths) if (files.parentOf(p) != destDir || copy) p];
+    if (destDir == pathOf(Place.applications) && (pods?.available ?? false)) {
+      // Dragging an app to Applications installs it, as from a .dmg.
+      final images = [for (final p in sources) if (_isImage(p)) p];
+      sources = [for (final p in sources) if (!_isImage(p)) p];
+      if (images.isNotEmpty) await installApps(images);
+    }
     if (sources.isEmpty) return;
     copy ? await _copy(sources, destDir) : await _move(sources, destDir);
   }
@@ -1061,6 +1201,10 @@ class FinderService extends ChangeNotifier {
       const MenuAction('open', 'Open'),
       if (withApps.isNotEmpty) const MenuAction('open_with', 'Open With…'),
       const MenuDivider(),
+      if (n == 1 && pods?.appAt(sel.single.path) != null)
+        const MenuAction('uninstall', 'Uninstall…')
+      else if (sel.every((e) => e.kind == FileKind.appImage) && (pods?.available ?? false))
+        const MenuAction('install', 'Install in Applications'),
       const MenuAction('move_to_trash', 'Move to Trash', shortcut: '⌘⌫'),
       const MenuDivider(),
       const MenuAction('get_info', 'Get Info', shortcut: '⌘I'),
@@ -1119,6 +1263,11 @@ class FinderService extends ChangeNotifier {
         openTerminal(sel.single.path);
       case 'empty_trash':
         emptyTrash();
+      case 'install':
+        installApps([for (final e in sel) e.path]);
+      case 'uninstall':
+        final app = pods?.appAt(sel.single.path);
+        if (app != null) uninstallApp(app);
       case 'move_to_trash':
         moveToTrash(sel);
       case 'put_back':
@@ -1335,6 +1484,8 @@ class FinderService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _podEvents?.cancel();
+    pods?.removeListener(_onPods);
     shell
       ..unregisterMenuHandler(finderAppId)
       ..removeListener(_onShell);

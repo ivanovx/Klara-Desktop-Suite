@@ -78,7 +78,7 @@ void registerDevDriver() {
     }
 
     final physical = _physical(key);
-    final ch = label.length == 1 ? label : null;
+    final ch = label.length == 1 ? label : (label == 'Space' ? ' ' : null);
     mods.forEach((l, ph) => send(ui.KeyEventType.down, l, ph, null));
     send(ui.KeyEventType.down, key, physical, mods.isEmpty || mods.length == 1 && p['shift'] == 'true' ? ch : null);
     send(ui.KeyEventType.up, key, physical, null);
@@ -109,7 +109,7 @@ void registerDevDriver() {
     final sel = v.selection.isValid ? v.selection : TextSelection.collapsed(offset: v.text.length);
     final next = v.replaced(sel, text).copyWith(selection: TextSelection.collapsed(offset: sel.start + text.length));
     s.userUpdateTextEditingValue(next, SelectionChangedCause.keyboard);
-    return developer.ServiceExtensionResponse.result(jsonEncode({'before': '${v.text} [${v.selection.baseOffset},${v.selection.extentOffset}] ctrl=[${s.widget.controller.selection.baseOffset},${s.widget.controller.selection.extentOffset}]', 'after': s.textEditingValue.text}));
+    return developer.ServiceExtensionResponse.result(jsonEncode({'before': v.text, 'after': s.textEditingValue.text}));
   });
 
   developer.registerExtension('ext.klara.screenshot', (method, p) async {

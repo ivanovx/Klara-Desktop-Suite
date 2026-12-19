@@ -1,12 +1,13 @@
 // xdg-shell windows and the "klara/shell" channel to Sora.
 //
 // Compositor → Sora (method calls):
-//   map       {id, appId, title, width, height, pid}
+//   map       {id, appId, title, width, height, pid, cgroup}
 //   unmap     {id}
 //   title     {id, title, appId}
 //   geometry  {id, width, height}          client committed a new size
 //   activate  {id}                         user clicked into the client
 //   requestMaximize / requestFullscreen / requestMinimize {id}
+//   idle      {}                           no input for the time Sora asked for
 // Sora → compositor:
 //   hello                                  → {width, height}; re-sends map
 //   layout    {windows: [{id, x, y, w, h}]} visible content rects, bottom→top
@@ -14,8 +15,11 @@
 //   state     {id, activated, maximized, fullscreen}
 //   focus     {id | null}                  keyboard focus (null = Sora)
 //   close     {id}
+//   lock      {locked}                      hide clients, all input to Sora
+//   idle      {seconds}                     when to send idle (0 = never)
 //   quit                                   stop the compositor
 #define _GNU_SOURCE
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/types/wlr_compositor.h>
@@ -33,6 +37,23 @@ static void send_simple(struct klara_server *s, const char *method, uint32_t id)
 	flutter_invoke(s, method, args);
 }
 
+// cgroup v2 path of a process, "" if unknown. Pod puts every app in a scope
+// named after it, so this identifies a client better than its own app_id.
+static void read_cgroup(pid_t pid, char *out, size_t size) {
+	char path[40], line[1024];
+	out[0] = 0;
+	snprintf(path, sizeof(path), "/proc/%d/cgroup", (int)pid);
+	FILE *f = pid > 0 ? fopen(path, "re") : NULL;
+	if (!f) return;
+	while (fgets(line, sizeof(line), f)) {
+		if (strncmp(line, "0::", 3) != 0) continue;
+		line[strcspn(line, "\n")] = 0;
+		snprintf(out, size, "%s", line + 3);
+		break;
+	}
+	fclose(f);
+}
+
 static void send_map(struct klara_toplevel *t) {
 	struct wlr_box geo;
 	wlr_xdg_surface_get_geometry(t->xdg->base, &geo);
@@ -47,7 +68,11 @@ static void send_map(struct klara_toplevel *t) {
 	jbuf_string(&b, t->xdg->app_id ? t->xdg->app_id : "");
 	jbuf_append(&b, ",\"title\":");
 	jbuf_string(&b, t->xdg->title ? t->xdg->title : "");
-	jbuf_printf(&b, ",\"width\":%d,\"height\":%d,\"pid\":%d}", geo.width, geo.height, (int)pid);
+	jbuf_printf(&b, ",\"width\":%d,\"height\":%d,\"pid\":%d,\"cgroup\":", geo.width, geo.height, (int)pid);
+	char cgroup[1024];
+	read_cgroup(pid, cgroup, sizeof(cgroup));
+	jbuf_string(&b, cgroup);
+	jbuf_append(&b, "}");
 	flutter_invoke(t->server, "map", b.data);
 	free(b.data);
 }
@@ -61,6 +86,7 @@ struct klara_toplevel *shell_toplevel_by_id(struct klara_server *s, uint32_t id)
 }
 
 void shell_focus(struct klara_server *s, uint32_t id) {
+	if (s->locked) id = 0;
 	struct klara_toplevel *prev = s->focused_id ? shell_toplevel_by_id(s, s->focused_id) : NULL;
 	struct klara_toplevel *next = id ? shell_toplevel_by_id(s, id) : NULL;
 	if (next && !next->mapped) next = NULL;
@@ -317,6 +343,16 @@ static void apply_layout(struct klara_server *s, const struct json *args) {
 	}
 }
 
+void shell_set_locked(struct klara_server *s, bool locked) {
+	s->locked = locked;
+	wlr_scene_node_set_enabled(&s->clients_tree->node, !locked);
+	wlr_scene_node_set_enabled(&s->popups_tree->node, !locked);
+	if (locked) {
+		shell_focus(s, 0);
+		input_release_clients(s);
+	} // unlocked: Sora sends the new focus
+}
+
 void shell_handle_call(struct klara_server *s, const char *method, const struct json *args, char **result) {
 	uint32_t id = (uint32_t)json_num(json_get(args, "id"), 0);
 	struct klara_toplevel *t = id ? shell_toplevel_by_id(s, id) : NULL;
@@ -340,6 +376,23 @@ void shell_handle_call(struct klara_server *s, const char *method, const struct 
 		shell_focus(s, json_is_null(json_get(args, "id")) ? 0 : id);
 	} else if (!strcmp(method, "close") && t) {
 		wlr_xdg_toplevel_send_close(t->xdg);
+	} else if (!strcmp(method, "lock")) {
+		const struct json *v = json_get(args, "locked");
+		// Anything but a clear "false" keeps the screen locked.
+		shell_set_locked(s, !(v && v->type == JSON_BOOL && !v->boolean));
+	} else if (!strcmp(method, "idle")) {
+		double secs = json_num(json_get(args, "seconds"), 0);
+		input_set_idle_timeout(s, secs > 0 && secs < 86400 ? (int64_t)(secs * 1000) : 0);
+	} else if (!strcmp(method, "keyboard")) {
+		const char *layouts = json_str(json_get(args, "layouts")), *variants = json_str(json_get(args, "variants")),
+			*options = json_str(json_get(args, "options"));
+		bool ok = input_set_keyboard(s, layouts ? layouts : "us", variants ? variants : "", options ? options : "",
+			(int)json_num(json_get(args, "rate"), 25), (int)json_num(json_get(args, "delay"), 500));
+		struct jbuf b = {0};
+		jbuf_printf(&b, "{\"ok\":%s,\"group\":%u}", ok ? "true" : "false", s->kb_group);
+		*result = b.data;
+	} else if (!strcmp(method, "keyboardGroup")) {
+		input_set_keyboard_group(s, (uint32_t)json_num(json_get(args, "group"), 0));
 	} else if (!strcmp(method, "quit")) {
 		wl_display_terminate(s->display);
 	} else {

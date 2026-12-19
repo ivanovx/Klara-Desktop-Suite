@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:klara_core/klara_core.dart';
+import 'package:klara_pod/klara_pod.dart';
 
 import 'client_surface.dart';
 
@@ -24,15 +25,34 @@ class WaylandShell extends SimulatedShell {
   WaylandShell({
     required super.catalog,
     required super.pinned,
+    this.pods,
+    this.quitGrace = const Duration(seconds: 3),
     MethodChannel channel = const MethodChannel('klara/shell', JSONMethodCodec()),
   })  : _channel = channel,
-        super(launchDelay: const Duration(milliseconds: 1500)) {
+        // Apps the shell draws itself are there at once.
+        super(launchDelay: const Duration(milliseconds: 200)) {
     layout = ClientLayout(onLayout: _sendLayout, order: _stackRank);
     _channel.setMethodCallHandler(_onCall);
     _hello();
+    pods?.addListener(_syncPods);
+    _podEvents = pods?.events.listen(_onPod);
+    _syncPods();
   }
 
   final MethodChannel _channel;
+
+  /// Installed AppImages; they join the catalog as `pod.<package id>`.
+  final PodService? pods;
+  StreamSubscription<PodEvent>? _podEvents;
+
+  /// What each pod app's entry was made from, by app id.
+  final Map<String, PodApp> _podApps = {};
+
+  /// Pod apps asked to quit: ended once their windows are closed and they
+  /// had [quitGrace] to leave by themselves.
+  final Map<String, Timer?> _quitting = {};
+  final Duration quitGrace;
+
 
   /// Reports client rects to the compositor after each frame.
   late final ClientLayout layout;
@@ -74,6 +94,8 @@ class WaylandShell extends SimulatedShell {
         _map(id, a);
       case 'unmap':
         _unmap(id);
+      case 'idle':
+        onIdle?.call();
       case 'title':
         final w = _windowToClientInverse(id);
         if (w != null) setWindowTitle(w, (a['title'] as String?) ?? '');
@@ -105,9 +127,14 @@ class WaylandShell extends SimulatedShell {
     final title = (a['title'] as String?) ?? '';
     final pid = (a['pid'] as num?)?.toInt() ?? 0;
 
-    // Which app is this? The one we started, else a catalog entry with the
+    // Which app is this? The AppImage whose cgroup the client runs in (an
+    // app cannot fake that), else the program we started, else a catalog entry with the
     // same id, else a new app made up from the client's own metadata.
-    var appId = _pidApp[pid] ?? (appById(xdgAppId) != null ? xdgAppId : null);
+    final pod = podOfCgroup((a['cgroup'] as String?) ?? '');
+    final podApp = pod == null ? null : _podApps[podAppId(pod.packageId)];
+    var appId = (podApp != null ? podAppId(podApp.packageId) : null) ??
+        _pidApp[pid] ??
+        (appById(xdgAppId) != null ? xdgAppId : null);
     if (appId == null) {
       appId = xdgAppId.isEmpty ? 'client.$clientId' : xdgAppId;
       registerApp(AppEntry(
@@ -140,8 +167,11 @@ class WaylandShell extends SimulatedShell {
     _clientToWindow[clientId] = windowId;
     _windowToClient[windowId] = clientId;
     _requested[clientId] = committed;
+    // Its first window ends the bounce.
+    if (runningApps[appId] == AppRunState.launching) setRunState(appId, AppRunState.running);
     final got = openWindow(appId, title: title.isNotEmpty ? title : null, rect: rect);
     assert(got == windowId, 'window id prediction out of sync');
+    if (pod != null) pods?.windowOpened(windowId, packageId: pod.packageId, instanceId: pod.instanceId);
   }
 
   void _unmap(int clientId) {
@@ -153,10 +183,15 @@ class WaylandShell extends SimulatedShell {
     _windowToClient.remove(windowId);
     final appId = windowById(windowId)?.appId;
     super.closeWindow(windowId);
+    if (appId != null && _podApps.containsKey(appId)) {
+      pods?.windowClosed(windowId);
+      _finishQuit(appId);
+    }
     // A client app without windows and without a process we track is gone.
     if (appId != null &&
         !windows.any((w) => w.appId == appId) &&
         !_pidApp.containsValue(appId) &&
+        !(_podApps[appId]?.isRunning ?? false) &&
         !(appById(appId)?.persistent ?? false)) {
       setRunState(appId, null);
     }
@@ -222,7 +257,7 @@ class WaylandShell extends SimulatedShell {
       }
     }
     int? focus;
-    if (!exposeActive) {
+    if (!shellTakesKeyboard) {
       final top = topWindowOf(focusedAppId);
       if (top != null) focus = _windowToClient[top.id];
     }
@@ -232,10 +267,91 @@ class WaylandShell extends SimulatedShell {
     }
   }
 
+  // ── AppImages (Pod) ──────────────────────────────────────────────────────
+
+  void _syncPods() {
+    final service = pods;
+    // While appd is away the apps stay as they were.
+    if (service == null || !service.available) return;
+    final now = {for (final a in service.apps) podAppId(a.packageId): a};
+    for (final id in _podApps.keys.where((id) => !now.containsKey(id)).toList()) {
+      _podApps.remove(id);
+      _forgetPod(id);
+    }
+    for (final MapEntry(key: id, value: app) in now.entries) {
+      final old = _podApps[id];
+      _podApps[id] = app;
+      if (old == null || old.name != app.name || old.iconPath != app.iconPath) {
+        putApp(AppEntry(id: id, name: app.name, iconName: app.iconPath ?? 'application-x-executable'));
+      }
+      // Running since before this shell (re)started.
+      if (app.isRunning && !runningApps.containsKey(id)) setRunState(id, AppRunState.running);
+      if (!app.isRunning && (old?.isRunning ?? false)) _podGone(id);
+    }
+  }
+
+  /// No instance left.
+  void _podGone(String id) {
+    _quitting.remove(id)?.cancel();
+    _launchTimeouts.remove(id)?.cancel();
+    if (!windows.any((w) => w.appId == id)) setRunState(id, null);
+  }
+
+  void _forgetPod(String id) {
+    _quitting.remove(id)?.cancel();
+    if (windows.any((w) => w.appId == id)) return; // its file is gone, it still runs
+    setRunState(id, null);
+    removeApp(id);
+  }
+
+  void _onPod(PodEvent e) {
+    final id = podAppId(e.packageId);
+    if (!_podApps.containsKey(id)) return;
+    switch (e) {
+      case PodStarting():
+        if (!runningApps.containsKey(id)) setRunState(id, AppRunState.launching);
+        _armLaunchTimeout(id);
+      case PodLaunchFailed():
+        if (!(_podApps[id]!.isRunning) && !windows.any((w) => w.appId == id)) _podGone(id);
+      case PodExited() || PodRemoved():
+        break; // _syncPods follows
+    }
+  }
+
+  /// The last window of an app that is quitting closed: give it a moment to
+  /// end by itself, then end it.
+  void _finishQuit(String appId) {
+    if (!_quitting.containsKey(appId) || windows.any((w) => w.appId == appId)) return;
+    _quitting[appId]?.cancel();
+    _quitting[appId] = Timer(quitGrace, () {
+      _quitting.remove(appId);
+      final app = _podApps[appId];
+      // A window that came back (a "save first?" dialog) keeps it alive.
+      if (app != null && !windows.any((w) => w.appId == appId)) pods?.stop(app.packageId);
+    });
+  }
+
+  void _armLaunchTimeout(String appId) {
+    // Give up the bounce if no window shows up.
+    _launchTimeouts[appId]?.cancel();
+    _launchTimeouts[appId] = Timer(const Duration(seconds: 20), () {
+      _launchTimeouts.remove(appId);
+      if (runningApps[appId] != AppRunState.launching) return;
+      // An app without windows that does run keeps its dot.
+      setRunState(appId, (_podApps[appId]?.isRunning ?? false) ? AppRunState.running : null);
+    });
+  }
+
   // ── overrides for client windows ────────────────────────────────────────
 
   @override
   void launch(String appId) {
+    final pod = _podApps[appId];
+    if (pod != null && !runningApps.containsKey(appId)) {
+      setRunState(appId, AppRunState.launching);
+      pods!.launch(pod.packageId);
+      return;
+    }
     final app = appById(appId);
     final exec = app?.exec;
     if (exec == null || exec.isEmpty || runningApps.containsKey(appId)) {
@@ -250,12 +366,7 @@ class WaylandShell extends SimulatedShell {
     try {
       final p = await Process.start(exec.first, exec.sublist(1), mode: ProcessStartMode.inheritStdio);
       _pidApp[p.pid] = appId;
-      // Give up the bounce if no window shows up.
-      _launchTimeouts[appId]?.cancel();
-      _launchTimeouts[appId] = Timer(const Duration(seconds: 20), () {
-        _launchTimeouts.remove(appId);
-        if (runningApps[appId] == AppRunState.launching) setRunState(appId, null);
-      });
+      _armLaunchTimeout(appId);
       unawaited(p.exitCode.then((code) {
         _pidApp.remove(p.pid);
         debugPrint('[WaylandShell] $appId exited ($code)');
@@ -274,6 +385,11 @@ class WaylandShell extends SimulatedShell {
   void activate(String appId) {
     // A client app with no window left (e.g. all closed) cannot be given a
     // simulated one: start a new instance instead.
+    final pod = _podApps[appId];
+    if (pod != null && runningApps[appId] == AppRunState.running && !windows.any((w) => w.appId == appId)) {
+      pods!.launch(pod.packageId);
+      return;
+    }
     final exec = appById(appId)?.exec;
     if (exec != null && runningApps[appId] == AppRunState.running && !windows.any((w) => w.appId == appId)) {
       _spawn(appId, exec);
@@ -299,7 +415,14 @@ class WaylandShell extends SimulatedShell {
       for (final w in windows)
         if (w.appId == appId && _windowToClient.containsKey(w.id)) _windowToClient[w.id]!,
     ];
+    final pod = _podApps[appId];
+    if (pod != null) _quitting[appId] = null;
     if (clients.isEmpty) {
+      if (pod != null) {
+        _quitting.remove(appId);
+        pods!.stop(pod.packageId);
+        return;
+      }
       super.quit(appId);
       return;
     }
@@ -310,6 +433,11 @@ class WaylandShell extends SimulatedShell {
 
   @override
   void performMenuAction(String appId, String actionId) {
+    final pod = _podApps[appId];
+    if (actionId == 'new_window' && pod != null) {
+      pods!.launch(pod.packageId);
+      return;
+    }
     final exec = appById(appId)?.exec;
     if (actionId == 'new_window' && exec != null && !dispatchToInProcessApp(appId, actionId)) {
       _spawn(appId, exec);
@@ -318,11 +446,24 @@ class WaylandShell extends SimulatedShell {
     super.performMenuAction(appId, actionId);
   }
 
+  /// Nobody touched anything for the time set with [setIdleTimeout].
+  VoidCallback? onIdle;
+
+  void setIdleTimeout(Duration? after) => _invoke('idle', {'seconds': after?.inSeconds ?? 0});
+
+  /// While locked the compositor shows no client and gives it no input.
+  void setLocked(bool locked) => _invoke('lock', {'locked': locked});
+
   /// Stop the compositor (ends the session).
   void shutdown() => _invoke('quit', null);
 
   @override
   void dispose() {
+    pods?.removeListener(_syncPods);
+    _podEvents?.cancel();
+    for (final t in _quitting.values) {
+      t?.cancel();
+    }
     layout.dispose();
     for (final t in _launchTimeouts.values) {
       t.cancel();

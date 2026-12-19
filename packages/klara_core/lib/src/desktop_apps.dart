@@ -400,7 +400,7 @@ class DesktopApps {
   /// Starts [app] with [files]. [terminal] is the argv prefix used for
   /// `Terminal=true` apps. [environment] is merged into the child's
   /// environment (e.g. WAYLAND_DISPLAY of the Klara compositor).
-  Future<void> launch(DesktopApp app, List<String> files, {List<String> terminal = const ['foot']}) async {
+  Future<void> launch(DesktopApp app, List<String> files, {List<String> terminal = const ['skal']}) async {
     for (final argv in expandExec(app, files)) {
       if (argv.isEmpty) continue;
       final cmd = app.terminal ? [...terminal, ...argv] : argv;

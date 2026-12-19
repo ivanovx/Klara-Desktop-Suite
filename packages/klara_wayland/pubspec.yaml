@@ -12,6 +12,8 @@ dependencies:
     sdk: flutter
   klara_core:
     path: ../klara_core
+  klara_pod:
+    path: ../klara_pod
 
 dev_dependencies:
   flutter_test:

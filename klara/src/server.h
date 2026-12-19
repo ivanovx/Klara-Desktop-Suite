@@ -66,8 +66,22 @@ struct klara_server {
 	bool flutter_pointer_added;
 	const char *cursor_name; // cursor Sora asked for
 
+	// Layouts for every keyboard, as RMLVO names (NULL = environment or us).
+	char *kb_layouts, *kb_variants, *kb_options;
+	int kb_rate, kb_delay; // repeats per second, ms before the first
+	uint32_t kb_group;     // which of the layouts is in use
+
 	// Keyboard target chosen by Sora (0 = Sora itself).
 	uint32_t focused_id;
+
+	// Lock screen: clients are hidden and get no input until Sora unlocks.
+	bool locked;
+
+	// Sora is told once nobody touched anything for idle_ms (0 = never).
+	int64_t idle_ms, last_input_ms;
+	bool idle_sent;
+	struct wl_event_source *idle_timer;
+	struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
 
 	// Output geometry (logical px) and scale for Flutter.
 	int width, height;
@@ -90,6 +104,7 @@ struct klara_server {
 	struct klara_frame *current_frame;
 
 	const char *assets_path, *icu_path;
+	bool no_vm_service;
 };
 
 struct klara_task {
@@ -143,7 +158,20 @@ void shell_handle_call(struct klara_server *server, const char *method,
 	const struct json *args, char **result_json);
 struct klara_toplevel *shell_toplevel_by_id(struct klara_server *server, uint32_t id);
 void shell_focus(struct klara_server *server, uint32_t id);
+void shell_set_locked(struct klara_server *server, bool locked);
+
+// clipboard.c: calls on "flutter/platform"; false = not a clipboard call.
+bool clipboard_handle_call(struct klara_server *server, const char *method,
+	const struct json *args, const FlutterPlatformMessageResponseHandle *reply);
 
 // input.c
 void input_init(struct klara_server *server);
+void input_set_idle_timeout(struct klara_server *server, int64_t ms);
+// Takes pointer and keyboard away from clients.
+void input_release_clients(struct klara_server *server);
 void input_set_cursor(struct klara_server *server, const char *name);
+// Layouts, options and repeat for all keyboards, now and later. False and no
+// change when xkb does not know such a layout.
+bool input_set_keyboard(struct klara_server *server, const char *layouts,
+	const char *variants, const char *options, int rate, int delay);
+void input_set_keyboard_group(struct klara_server *server, uint32_t group);

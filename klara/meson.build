@@ -18,7 +18,8 @@ threads = dependency('threads')
 engine_dir = meson.current_source_dir() / 'third_party/flutter-engine/current'
 flutter_engine = declare_dependency(
   include_directories: include_directories('third_party/flutter-engine/current'),
-  link_args: ['-L' + engine_dir, '-lflutter_engine', '-Wl,-rpath,' + engine_dir],
+  # Installed, the engine lies in ../lib/klara; that must win over this tree.
+  link_args: ['-L' + engine_dir, '-lflutter_engine', '-Wl,-rpath,$ORIGIN/../lib/klara:' + engine_dir],
 )
 
 wayland_scanner = find_program('wayland-scanner')
@@ -34,11 +35,15 @@ xdg_shell_c = custom_target('xdg-shell-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
 
 executable('klara',
-  'src/main.c', 'src/flutter.c', 'src/shell.c', 'src/input.c', 'src/json.c',
+  'src/main.c', 'src/flutter.c', 'src/shell.c', 'src/input.c', 'src/clipboard.c', 'src/json.c',
   xdg_shell_server_h,
   dependencies: [wlroots, wayland_server, xkbcommon, libdrm, threads, flutter_engine],
   install: true,
 )
+
+# Pseudo terminals for the terminal app.
+skal = executable('skal', '../skal/skal.c', dependencies: [cc.find_library('util', required: false)], install: true)
+test('skal', find_program('../skal/test_skal.py'), args: [skal])
 
 # Small xdg-shell client used to test Klara (no toolkit needed).
 executable('klara-demo-client',

@@ -1,0 +1,14 @@
+[Unit]
+Description=Klara AppImage orchestrator
+Wants=ttbusd.service
+After=ttbusd.service
+PartOf=graphical-session.target
+
+# Apps live in scopes of their own, so restarting appd does not end them.
+# No NoNewPrivileges here: the apps inherit it, and fusermount is setuid.
+[Service]
+ExecStart=%h/.local/bin/appd
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target

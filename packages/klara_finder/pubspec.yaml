@@ -13,6 +13,8 @@ dependencies:
   flutter_svg: ^2.0.10
   klara_core:
     path: ../klara_core
+  klara_pod:
+    path: ../klara_pod
   klara_ui:
     path: ../klara_ui
 

@@ -4,9 +4,14 @@ import 'package:klara_core/klara_core.dart';
 import 'package:klara_dock/klara_dock.dart';
 import 'package:klara_finder/klara_finder.dart';
 import 'package:klara_pane/klara_pane.dart';
+import 'package:klara_pod/klara_pod.dart';
+import 'package:klara_skal/klara_skal.dart';
 import 'package:klara_ui/klara_ui.dart';
 import 'package:klara_wayland/klara_wayland.dart';
 
+import 'launchpad.dart';
+import 'session/session_controller.dart';
+import 'session/settings_view.dart';
 import 'sim_window.dart';
 import 'spaces_bar.dart';
 import 'wallpaper.dart';
@@ -14,15 +19,18 @@ import 'window_layer.dart';
 
 /// The whole desktop as one Flutter tree, bottom to top:
 /// wallpaper → desktop icons → (widgets, later) → windows (with Spaces and
-/// Exposé) → Quick Look → Spaces bar → Pane → Dock.
+/// Exposé) → Quick Look → Launchpad → Finder dialogs → Spaces bar → Pane → Dock.
 ///
 /// When the top window is fullscreen, Pane and Dock slide away and come
 /// back while the pointer touches the top / bottom screen edge.
 class Desktop extends StatefulWidget {
-  const Desktop({super.key, required this.shell, required this.finder, required this.onSystemAction});
+  const Desktop({super.key, required this.shell, required this.finder, required this.pods, required this.session, required this.skal, required this.onSystemAction});
 
   final ShellController shell;
   final FinderService finder;
+  final PodService pods;
+  final SessionController session;
+  final SkalService skal;
   final ValueChanged<String> onSystemAction;
 
   @override
@@ -56,6 +64,8 @@ class _DesktopState extends State<Desktop> {
 
   late final Map<String, WindowContentBuilder> _contents = {
     finderAppId: (context, window, focused) => FinderView(service: widget.finder, window: window, focused: focused),
+    settingsAppId: (context, window, focused) => SettingsView(controller: widget.session, window: window, focused: focused),
+    skalAppId: (context, window, focused) => SkalView(service: widget.skal, window: window, focused: focused),
   };
 
   /// On Klara: the hole through which a Wayland client shows.
@@ -96,8 +106,9 @@ class _DesktopState extends State<Desktop> {
           listenable: shell,
           builder: (context, _) {
             final fullscreen = shell.fullscreenWindow != null;
-            final showPane = !fullscreen || _revealPane;
-            final showDock = !fullscreen || _revealDock;
+            final launchpad = shell.launchpadOpen;
+            final showPane = !launchpad && (!fullscreen || _revealPane);
+            final showDock = launchpad || !fullscreen || _revealDock;
             return Stack(
               children: [
                 const Positioned.fill(child: KlaraWallpaper()),
@@ -119,6 +130,15 @@ class _DesktopState extends State<Desktop> {
                   ),
                 ),
                 Positioned.fill(child: QuickLookOverlay(service: finder)),
+                Positioned.fill(
+                  child: Launchpad(
+                    shell: shell,
+                    pods: widget.pods,
+                    onUninstall: finder.uninstallApp,
+                    onShowInFinder: finder.reveal,
+                    bottomInset: Dock.reservedHeight(const DockMetrics()),
+                  ),
+                ),
                 Positioned.fill(child: FinderPanels(service: finder)),
                 Positioned(
                   top: KlaraTokens.paneHeight + 18,

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Klara
+Comment=Klara Desktop Suite
+Exec=@BIN@/klara-session
+TryExec=@BIN@/klara
+Type=Application
+DesktopNames=Klara

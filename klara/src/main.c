@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #include <getopt.h>
 #include <stdio.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -105,6 +106,8 @@ static void new_output(struct wl_listener *l, void *data) {
 	update_size(s, wlr);
 }
 
+static void on_sigpipe(int sig) { (void)sig; }
+
 int main(int argc, char *argv[]) {
 	wlr_log_init(getenv("KLARA_DEBUG") ? WLR_DEBUG : WLR_INFO, NULL);
 	struct klara_server s = {0};
@@ -117,6 +120,7 @@ int main(int argc, char *argv[]) {
 		{"size", required_argument, 0, 'z'},
 		{"scale", required_argument, 0, 'c'},
 		{"startup", required_argument, 0, 's'},
+		{"no-vm-service", no_argument, 0, 'n'},
 		{0, 0, 0, 0},
 	};
 	int c;
@@ -127,8 +131,9 @@ int main(int argc, char *argv[]) {
 		case 'z': sscanf(optarg, "%dx%d", &want_w, &want_h); break;
 		case 'c': s.scale = atof(optarg); break;
 		case 's': startup = optarg; break;
+		case 'n': s.no_vm_service = true; break;
 		default:
-			fprintf(stderr, "usage: %s --assets DIR --icu FILE [--size WxH] [--scale S] [-s CMD]\n", argv[0]);
+			fprintf(stderr, "usage: %s --assets DIR --icu FILE [--size WxH] [--scale S] [--no-vm-service] [-s CMD]\n", argv[0]);
 			return 1;
 		}
 	}
@@ -170,6 +175,9 @@ int main(int argc, char *argv[]) {
 	if (!socket) return 1;
 	if (!wlr_backend_start(s.backend)) return 1;
 	// Children (and Sora's Process.start) connect to us.
+	// A program may close the pipe it pastes from. Caught, not ignored: what
+	// the shell starts gets the default back.
+	signal(SIGPIPE, on_sigpipe);
 	setenv("WAYLAND_DISPLAY", socket, true);
 	setenv("KLARA_COMPOSITOR", "1", true);
 	unsetenv("DISPLAY");

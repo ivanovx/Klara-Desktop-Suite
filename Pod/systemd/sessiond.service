@@ -1,0 +1,13 @@
+[Unit]
+Description=Klara session: lock screen, power, accounts
+Wants=ttbusd.service
+After=ttbusd.service
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/sessiond
+Restart=on-failure
+# PAM needs the setuid unix_chkpwd: no NoNewPrivileges here.
+
+[Install]
+WantedBy=graphical-session.target

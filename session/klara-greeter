@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# The login screen. greetd runs it as its own unprivileged user.
+set -euo pipefail
+. "$(dirname "$(readlink -f "$0")")/../share/klara/klara-env.sh"
+export KLARA_GREETER=1 KLARA_SESSION="$here/klara-session"
+# Remembers who logged in last.
+[ ! -w /var/cache/klara-greeter ] || export XDG_CACHE_HOME=/var/cache/klara-greeter
+run_klara "$@"

@@ -49,7 +49,9 @@ void main() {
     final s = finder.stateFor(id);
     await settle();
     await finder.newFolder('$home/Documents');
-    await settle();
+    for (var i = 0; i < 100 && s.renaming == null; i++) {
+      await settle();
+    }
     expect(exists('$home/Documents/untitled folder'), isTrue);
     expect(s.renaming, '$home/Documents/untitled folder');
     expect(await finder.rename(entry('$home/Documents/untitled folder'), 'Work'), isTrue);
@@ -123,7 +125,9 @@ void main() {
     File('$home/Documents/deep/er/Report-final.md').writeAsStringSync('x');
     final s = finder.stateFor(finder.openFolder('$home/Documents'));
     s.search('report');
-    await settle();
+    for (var i = 0; i < 500 && s.searching; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     expect(s.entries.map((e) => e.name).toSet(), {'report.txt', 'Report-final.md'});
     s.search('');
     expect(s.isSearching, isFalse);

@@ -4,18 +4,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_finder/klara_finder.dart';
+import 'package:klara_pod/klara_pod.dart';
+import 'package:klara_session/klara_session.dart';
+import 'package:klara_skal/klara_skal.dart';
 import 'package:klara_ui/klara_ui.dart';
 import 'package:klara_wayland/klara_wayland.dart';
 
 import 'src/catalog.dart';
 import 'src/desktop.dart';
 import 'src/dev_driver.dart';
+import 'src/keyboard_text.dart';
+import 'src/session/greeter.dart';
+import 'src/session/session_controller.dart';
+import 'src/session/session_overlay.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await IconLookup.instance.init();
   registerDevDriver();
-  runApp(const SoraApp());
+  if (Platform.environment['KLARA_COMPOSITOR'] == '1') KeyboardTextInput.install();
+  runApp(Platform.environment['KLARA_GREETER'] == '1' ? const GreeterApp() : const SoraApp());
 }
 
 class SoraApp extends StatefulWidget {
@@ -26,21 +34,45 @@ class SoraApp extends StatefulWidget {
 }
 
 class _SoraAppState extends State<SoraApp> {
-  final SimulatedShell _shell = _createShell();
+  final PodService _pods = PodService();
+  final SessionService _sessionService = SessionService();
+  late final SimulatedShell _shell = _createShell(_pods);
 
   /// Inside the Klara compositor (it sets `KLARA_COMPOSITOR=1`) windows are
   /// real Wayland clients; anywhere else they are simulated.
-  static SimulatedShell _createShell() {
+  static SimulatedShell _createShell(PodService pods) {
     final env = Platform.environment;
     if (env['KLARA_COMPOSITOR'] == '1') {
-      return WaylandShell(catalog: klaraCatalog(env), pinned: klaraPinned(env));
+      return WaylandShell(catalog: klaraCatalog(env), pinned: klaraPinned(env), pods: pods);
     }
     return SimulatedShell(catalog: demoCatalog, pinned: demoPinned);
   }
+  late final SkalService _skal = SkalService(shell: _shell);
   late final FinderService _finder = FinderService(
     shell: _shell,
-    files: LocalFileProvider()..ensurePlaces(),
-    terminal: (Platform.environment['KLARA_TERMINAL'] ?? 'foot').split(' ').where((s) => s.isNotEmpty).toList(),
+    files: LocalFileProvider()
+      ..ensurePlaces()
+      ..appInfo = (path) {
+        final app = _pods.appAt(path);
+        return app == null ? null : (name: app.name, icon: app.iconPath);
+      },
+    pods: _pods,
+    // Programs that need a terminal are started in one by the `skal` command.
+    terminal: switch (Platform.environment['KLARA_TERMINAL']) {
+      final t? when t.trim().isNotEmpty => t.trim().split(RegExp(' +')),
+      _ => [findSkal() ?? 'skal'],
+    },
+    onOpenTerminal: (dir) => _skal.open(directory: dir),
+  );
+  late final SessionController _session = SessionController(
+    shell: _shell,
+    finder: _finder,
+    service: _sessionService,
+    pods: _pods,
+    endSession: () {
+      final s = _shell;
+      s is WaylandShell ? s.shutdown() : exit(0);
+    },
   );
   GlassSettingsData _glass = const GlassSettingsData();
 
@@ -48,18 +80,34 @@ class _SoraAppState extends State<SoraApp> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
+    _session.restore();
+    _skal.listen();
   }
 
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
+    _session.dispose();
+    _sessionService.dispose();
     _finder.dispose();
+    _skal.dispose();
     _shell.dispose();
+    _pods.dispose();
     super.dispose();
   }
 
   void _onSystemAction(String id) {
     switch (id) {
+      case 'lock':
+        _session.lock();
+      case 'logout':
+        _session.leave(Leave.logout);
+      case 'restart':
+        _session.leave(Leave.restart);
+      case 'shutdown':
+        _session.leave(Leave.shutdown);
+      case 'sleep':
+        _session.sleep();
       case 'cc_reduce_transparency':
         setState(() => _glass = _glass.copyWith(reduceTransparency: !_glass.reduceTransparency));
       case 'cc_dark':
@@ -74,15 +122,26 @@ class _SoraAppState extends State<SoraApp> {
   /// macOS Control key (Spaces, Mission Control) on a development host.
   bool _onKey(KeyEvent event) {
     if (event is KeyUpEvent) return false;
+    // The lock screen and session dialogs have the keyboard to themselves.
+    if (_session.locked || _session.dialog != null || _sessionService.authRequests.isNotEmpty) return false;
     final kb = HardwareKeyboard.instance;
     final key = event.logicalKey;
     final down = event is KeyDownEvent;
     final ctrl = kb.isControlPressed && !kb.isAltPressed;
+    if (kb.isMetaPressed && key == LogicalKeyboardKey.keyQ && (ctrl || kb.isShiftPressed)) {
+      if (down) _onSystemAction(ctrl ? 'lock' : 'logout');
+      return true;
+    }
+    if (key == LogicalKeyboardKey.f4 && !kb.isAltPressed && _finder.dialog == null) {
+      if (down) _shell.setLaunchpad(!_shell.launchpadOpen);
+      return true;
+    }
     // Modal Finder sheets and text fields (rename, search) get keys first.
     if (_finder.dialog != null) return _finder.handleKey(event);
     if (FinderService.textInputActive && key != LogicalKeyboardKey.f3) return false;
 
-    if (ctrl && kb.isShiftPressed) {
+    final inTerminal = _skal.focused;
+    if (ctrl && kb.isShiftPressed && !inTerminal) {
       // Developer toggles until System Settings exists.
       if (key == LogicalKeyboardKey.keyT) {
         if (down) _onSystemAction('cc_reduce_transparency');
@@ -113,6 +172,9 @@ class _SoraAppState extends State<SoraApp> {
       if (down) _toggleExpose(null);
       return true;
     }
+    if (_shell.launchpadOpen) return false; // its search field has them
+    // Quick Look and Get Info may be up; else a terminal gets every key.
+    if (inTerminal && !_finder.overlayOpen) return false;
     if (_finder.handleKey(event)) return true;
     if (key == LogicalKeyboardKey.escape && _shell.exposeActive) {
       _shell.dismissExpose();
@@ -138,9 +200,12 @@ class _SoraAppState extends State<SoraApp> {
       // GlassSettings / text style wrap the Navigator so overlay menus see them too.
       builder: (context, child) => GlassSettings(
         data: _glass,
-        child: DefaultTextStyle(style: KlaraTokens.text, child: child!),
+        child: DefaultTextStyle(
+          style: KlaraTokens.text,
+          child: SessionOverlay(controller: _session, child: child!),
+        ),
       ),
-      home: Desktop(shell: _shell, finder: _finder, onSystemAction: _onSystemAction),
+      home: Desktop(shell: _shell, finder: _finder, pods: _pods, session: _session, skal: _skal, onSystemAction: _onSystemAction),
     );
   }
 }

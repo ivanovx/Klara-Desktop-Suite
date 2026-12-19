@@ -127,6 +127,27 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  klara_pod:
+    dependency: "direct main"
+    description:
+      path: "../packages/klara_pod"
+      relative: true
+    source: path
+    version: "0.1.0"
+  klara_session:
+    dependency: "direct main"
+    description:
+      path: "../packages/klara_session"
+      relative: true
+    source: path
+    version: "0.1.0"
+  klara_skal:
+    dependency: "direct main"
+    description:
+      path: "../packages/klara_skal"
+      relative: true
+    source: path
+    version: "0.1.0"
   klara_ui:
     dependency: "direct main"
     description:
@@ -134,6 +155,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  klara_vt:
+    dependency: transitive
+    description:
+      path: "../packages/klara_vt"
+      relative: true
+    source: path
+    version: "4.0.0"
   klara_wayland:
     dependency: "direct main"
     description:
@@ -229,6 +257,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "7.0.2"
+  quiver:
+    dependency: transitive
+    description:
+      name: quiver
+      sha256: ea0b925899e64ecdfbf9c7becb60d5b50e706ade44a85b2363be2a22d88117d2
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.2.2"
   sky_engine:
     dependency: transitive
     description: flutter

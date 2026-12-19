@@ -199,7 +199,7 @@ String placeLabel(Place p) => switch (p) {
       Place.computer => 'Computer',
     };
 
-String kindLabel(FileEntry e) => e.name.endsWith('.desktop') && e.label != null ? 'Application' : switch (e.kind) {
+String kindLabel(FileEntry e) => (e.name.endsWith('.desktop') || e.kind == FileKind.appImage) && e.label != null ? 'Application' : switch (e.kind) {
       FileKind.folder => 'Folder',
       FileKind.image => '${e.extension.toUpperCase()} image',
       FileKind.text => 'Plain text',
@@ -212,7 +212,7 @@ String kindLabel(FileEntry e) => e.name.endsWith('.desktop') && e.label != null 
       FileKind.spreadsheet => 'Spreadsheet',
       FileKind.presentation => 'Presentation',
       FileKind.executable => 'Program',
-      FileKind.appImage => 'AppImage application',
+      FileKind.appImage => 'Application (not installed)',
       FileKind.other => e.extension.isEmpty ? 'Document' : '${e.extension.toUpperCase()} file',
     };
 
@@ -281,7 +281,7 @@ abstract class FileProvider {
 
 /// The real file system via `dart:io`, laid out the freedesktop way:
 /// places from `xdg-user-dirs`, the Trash in `$XDG_DATA_HOME/Trash`,
-/// applications from the `.desktop` files.
+/// applications in `~/Applications` (AppImages).
 class LocalFileProvider extends FileProvider {
   LocalFileProvider({String? home, Map<String, String>? environment})
       : _env = environment ?? Platform.environment,
@@ -291,6 +291,10 @@ class LocalFileProvider extends FileProvider {
 
   final Map<String, String> _env;
   final String home;
+
+  /// Name and icon of the application in a file (an installed AppImage),
+  /// shown instead of the file's own.
+  ({String name, String? icon})? Function(String path)? appInfo;
   late final Map<String, String> _userDirs;
   static const maxEntries = 5000;
 
@@ -326,14 +330,14 @@ class LocalFileProvider extends FileProvider {
         Place.downloads => _xdg('DOWNLOAD', 'Downloads'),
         Place.music => _xdg('MUSIC', 'Music'),
         Place.videos => _xdg('VIDEOS', 'Videos'),
-        Place.applications => '/usr/share/applications',
+        Place.applications => _join(home, 'Applications'),
         Place.trash => '${FileOps.defaultTrashDir()}/files',
         Place.computer => '/',
       };
 
   /// Creates the standard folders that are missing (first run).
   void ensurePlaces() {
-    for (final p in [Place.desktop, Place.documents, Place.downloads, Place.pictures, Place.music, Place.videos]) {
+    for (final p in [Place.applications, Place.desktop, Place.documents, Place.downloads, Place.pictures, Place.music, Place.videos]) {
       try {
         Directory(pathOf(p)).createSync(recursive: true);
       } catch (_) {}
@@ -401,6 +405,9 @@ class LocalFileProvider extends FileProvider {
     String? icon;
     if (!isDir && name.endsWith('.desktop')) {
       (label, icon) = _desktopInfo(path);
+    } else if (!isDir && appInfo != null) {
+      final app = appInfo!(path);
+      (label, icon) = (app?.name, app?.icon);
     }
     return FileEntry(
       path: path,

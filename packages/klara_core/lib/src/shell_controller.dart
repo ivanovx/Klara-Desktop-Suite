@@ -75,6 +75,10 @@ class ShellWindow {
 /// (Finder today). Returns true when it handled the action.
 typedef InProcessMenuHandler = bool Function(String actionId);
 
+/// Asked before windows of an app drawn by the shell close. Return true to
+/// keep them for now (the app asks the user and closes them itself).
+typedef CloseGuard = bool Function(List<int> windowIds);
+
 /// The contract between the shell UI (Dock, Pane, Sora) and whatever runs
 /// the apps: [SimulatedShell] today, the Klara Wayland compositor later.
 abstract class ShellController extends ChangeNotifier {
@@ -124,6 +128,28 @@ abstract class ShellController extends ChangeNotifier {
   /// [appId] null = Mission Control.
   void requestExpose(String? appId);
   void dismissExpose();
+
+  // ── Launchpad and modal shell UI ─────────────────────────────────────────
+
+  bool _launchpad = false;
+  bool get launchpadOpen => _launchpad;
+
+  void setLaunchpad(bool open) {
+    if (open == _launchpad) return;
+    _launchpad = open;
+    if (open && exposeActive) dismissExpose();
+    notifyListeners();
+  }
+
+  final Set<Object> _modal = {};
+
+  /// A dialog (or the lock screen) of [owner] is up or gone.
+  void setModal(Object owner, bool modal) {
+    if (modal ? _modal.add(owner) : _modal.remove(owner)) notifyListeners();
+  }
+
+  /// The shell's own UI needs the keyboard, whatever window is on top.
+  bool get shellTakesKeyboard => exposeActive || _launchpad || _modal.isNotEmpty;
 
   // ── apps & windows ───────────────────────────────────────────────────────
 
@@ -213,6 +239,16 @@ abstract class ShellController extends ChangeNotifier {
   void registerMenuHandler(String appId, InProcessMenuHandler handler) => _inProcess[appId] = handler;
   void unregisterMenuHandler(String appId) => _inProcess.remove(appId);
 
+  final Map<String, CloseGuard> _closeGuards = {};
+
+  void registerCloseGuard(String appId, CloseGuard guard) => _closeGuards[appId] = guard;
+  void unregisterCloseGuard(String appId) => _closeGuards.remove(appId);
+
+  /// Backends call this before closing windows of [appId] on request.
+  @protected
+  bool closeHeldBack(String appId, List<int> windowIds) =>
+      windowIds.isNotEmpty && (_closeGuards[appId]?.call(windowIds) ?? false);
+
   /// Backends call this first from [performMenuAction].
   @protected
   bool dispatchToInProcessApp(String appId, String actionId) => _inProcess[appId]?.call(actionId) ?? false;
@@ -221,6 +257,16 @@ abstract class ShellController extends ChangeNotifier {
   /// not running → launch (bounce); running in background → activate;
   /// already focused → restore a minimized window, else App Exposé.
   void dockActivate(String appId) {
+    if (appId == launcherAppId) {
+      setLaunchpad(!_launchpad);
+      return;
+    }
+    if (_launchpad) {
+      // Choosing an app closes Launchpad and shows the app.
+      setLaunchpad(false);
+      activate(appId);
+      return;
+    }
     final state = runningApps[appId];
     if (state == null) {
       launch(appId);

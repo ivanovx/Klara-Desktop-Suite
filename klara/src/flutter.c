@@ -300,6 +300,13 @@ static void on_platform_message(const FlutterPlatformMessage *m, void *user_data
 		respond(s, m->response_handle, ok_null, sizeof(ok_null));
 		return;
 	}
+	if (!strcmp(m->channel, "flutter/platform")) {
+		struct json *call = json_parse((const char *)m->message, m->message_size);
+		const char *method = json_str(json_get(call, "method"));
+		bool done = method && clipboard_handle_call(s, method, json_get(call, "args"), m->response_handle);
+		json_free(call);
+		if (done) return;
+	}
 	// Not implemented here: an empty reply tells Dart "no handler".
 	respond(s, m->response_handle, NULL, 0);
 }
@@ -339,6 +346,28 @@ void flutter_send_pointer(struct klara_server *s, FlutterPointerPhase phase, dou
 // Keys go to Flutter as GTK-style raw key messages ("flutter/keyevent");
 // the framework derives physical keys from the XKB keycode and logical keys
 // from the keysym, exactly as with Flutter's own Linux embedder.
+// Shortcuts are named by Latin letters: with Cyrillic or Greek active, ⌘C is
+// still the key that has a C. Looked up in the other layouts, else in "us".
+static xkb_keysym_t latin_sym(struct xkb_keymap *keymap, uint32_t code, bool shift) {
+	static struct xkb_keymap *us;
+	if (!us) {
+		struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+		us = xkb_keymap_new_from_names(ctx, &(struct xkb_rule_names){.layout = "us"}, XKB_KEYMAP_COMPILE_NO_FLAGS);
+		xkb_context_unref(ctx);
+	}
+	struct xkb_keymap *maps[] = {keymap, us};
+	for (int m = 0; m < 2; m++) {
+		if (!maps[m]) continue;
+		for (xkb_layout_index_t i = 0; i < xkb_keymap_num_layouts_for_key(maps[m], code); i++) {
+			const xkb_keysym_t *syms;
+			if (xkb_keymap_key_get_syms_by_level(maps[m], code, i, shift ? 1 : 0, &syms) != 1) continue;
+			uint32_t c = xkb_keysym_to_utf32(syms[0]);
+			if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return syms[0];
+		}
+	}
+	return XKB_KEY_NoSymbol;
+}
+
 void flutter_send_key(struct klara_server *s, struct wlr_keyboard *kb, uint32_t keycode, bool pressed) {
 	if (!s->engine || !kb->xkb_state) return;
 	uint32_t xkb_code = keycode + 8;
@@ -355,6 +384,13 @@ void flutter_send_key(struct klara_server *s, struct wlr_keyboard *kb, uint32_t 
 	for (size_t i = 0; i < sizeof(mods) / sizeof(mods[0]); i++)
 		if (xkb_state_mod_name_is_active(kb->xkb_state, mods[i].name, XKB_STATE_MODS_EFFECTIVE) > 0)
 			mask |= mods[i].bit;
+	if ((mask & (1 << 2 | 1 << 3 | 1 << 26)) && xkb_keysym_to_utf32(sym) >= 0x80) {
+		xkb_keysym_t latin = latin_sym(kb->keymap, xkb_code, mask & 1);
+		if (latin) {
+			sym = latin;
+			if (cp) cp = xkb_keysym_to_utf32(latin);
+		}
+	}
 	struct jbuf b = {0};
 	jbuf_printf(&b,
 		"{\"type\":\"%s\",\"keymap\":\"linux\",\"toolkit\":\"gtk\",\"scanCode\":%u,"
@@ -405,12 +441,16 @@ bool flutter_start(struct klara_server *s) {
 			.surface_present_callback = on_present,
 		},
 	};
+	// The debugger port of a debug bundle has no place on a login screen.
+	static const char *const engine_argv[] = {"klara", "--disable-vm-service"};
 	FlutterProjectArgs args = {
 		.struct_size = sizeof(FlutterProjectArgs),
 		.assets_path = s->assets_path,
 		.icu_data_path = s->icu_path,
 		.platform_message_callback = on_platform_message,
 		.custom_task_runners = &runners,
+		.command_line_argc = s->no_vm_service ? 2 : 1,
+		.command_line_argv = engine_argv,
 	};
 	FlutterEngineResult r = FlutterEngineRun(FLUTTER_ENGINE_VERSION, &renderer, &args, s, &s->engine);
 	if (r != kSuccess || !s->engine) {

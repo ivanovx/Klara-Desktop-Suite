@@ -126,8 +126,8 @@ class _GlassMenuPanelState extends State<GlassMenuPanel> {
                     const SizedBox(width: 28),
                     const Spacer(),
                     if (entry.shortcut != null)
-                      Text(
-                        entry.shortcut!,
+                      Text.rich(
+                        _keys(entry.shortcut!),
                         style: TextStyle(
                           fontSize: 13,
                           color: hl ? const Color(0xD9FFFFFF) : (entry.enabled ? secondary : disabled),
@@ -225,6 +225,65 @@ GlassMenuHandle showGlassMenu({
   return handle;
 }
 
+/// Opens a panel with any content where [showGlassMenu] would open a menu.
+/// [builder] gets a way to close it. ←/→ go to [onLeft]/[onRight] unless a
+/// text field wants them.
+GlassMenuHandle showGlassPanel({
+  required BuildContext context,
+  required Offset anchor,
+  required Widget Function(BuildContext context, VoidCallback close) builder,
+  GlassMenuAlign align = GlassMenuAlign.start,
+  EdgeInsets barrierInsets = EdgeInsets.zero,
+  VoidCallback? onLeft,
+  VoidCallback? onRight,
+}) {
+  final handle = GlassMenuHandle._(Completer<MenuAction?>());
+  handle._entry = OverlayEntry(
+    builder: (context) => _GlassMenuLayer(
+      anchor: anchor,
+      items: const [],
+      above: false,
+      align: align,
+      barrierInsets: barrierInsets,
+      onClose: handle.close,
+      child: FocusScope(
+        autofocus: true,
+        onKeyEvent: (_, e) {
+          if (e is KeyUpEvent) return KeyEventResult.ignored;
+          final typing = FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<EditableText>() != null;
+          if (e.logicalKey == LogicalKeyboardKey.escape) {
+            handle.close();
+          } else if (!typing && e.logicalKey == LogicalKeyboardKey.arrowLeft && onLeft != null) {
+            onLeft();
+          } else if (!typing && e.logicalKey == LogicalKeyboardKey.arrowRight && onRight != null) {
+            onRight();
+          } else {
+            return KeyEventResult.ignored;
+          }
+          return KeyEventResult.handled;
+        },
+        child: GlassSurface(
+          borderRadius: BorderRadius.circular(KlaraTokens.menuRadius + 4),
+          padding: const EdgeInsets.all(7),
+          blurSigma: 30,
+          child: DefaultTextStyle(style: KlaraTokens.text, child: Builder(builder: (context) => builder(context, handle.close))),
+        ),
+      ),
+    ),
+  );
+  Overlay.of(context, rootOverlay: true).insert(handle._entry);
+  return handle;
+}
+
+/// ⌘ ⌥ ⇧ ⌫ are missing in most UI fonts; the one Skal brings has them.
+TextSpan _keys(String shortcut) => TextSpan(children: [
+      for (final r in shortcut.runes)
+        TextSpan(
+          text: String.fromCharCode(r),
+          style: r < 0x2190 ? null : const TextStyle(fontFamily: 'packages/klara_skal/Skal Mono', fontFamilyFallback: ['DejaVu Sans']),
+        ),
+    ]);
+
 class _GlassMenuLayer extends StatelessWidget {
   const _GlassMenuLayer({
     required this.anchor,
@@ -235,8 +294,11 @@ class _GlassMenuLayer extends StatelessWidget {
     required this.onClose,
     this.onLeft,
     this.onRight,
+    this.child,
   });
 
+  /// Instead of a menu of [items].
+  final Widget? child;
   final Offset anchor;
   final List<MenuEntry> items;
   final bool above;
@@ -259,6 +321,9 @@ class _GlassMenuLayer extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             onTapDown: (_) => onClose(),
             onSecondaryTapDown: (_) => onClose(),
+            // Not quite invisible: Klara gives clicks on fully transparent
+            // pixels to the client window below.
+            child: const ColoredBox(color: Color(0x01000000)),
           ),
         ),
         Positioned.fill(
@@ -272,7 +337,7 @@ class _GlassMenuLayer extends StatelessWidget {
                 opacity: t,
                 child: Transform.translate(offset: Offset(0, (1 - t) * (above ? 4 : -4)), child: child),
               ),
-              child: GlassMenuPanel(
+              child: child ?? GlassMenuPanel(
                 items: items,
                 onSelected: onClose,
                 onDismiss: onClose,
@@ -295,7 +360,8 @@ class _MenuLayoutDelegate extends SingleChildLayoutDelegate {
   final GlassMenuAlign align;
 
   @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) => constraints.loosen();
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(maxWidth: constraints.maxWidth, maxHeight: math.max(0, above ? anchor.dy : constraints.maxHeight - anchor.dy - 8));
 
   @override
   Offset getPositionForChild(Size size, Size child) {

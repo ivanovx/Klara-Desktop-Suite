@@ -1,0 +1,3 @@
+# Klara's lock screen checks the password of the person who locked it.
+@include common-auth
+@include common-account

@@ -1,0 +1,6 @@
+# Kept close to upstream; its style is not ours.
+analyzer:
+  errors:
+    deprecated_member_use: ignore
+  exclude:
+    - build/**

@@ -2,6 +2,7 @@
 library;
 
 export 'src/app_icon.dart';
+export 'src/controls.dart';
 export 'src/glass_menu.dart';
 export 'src/glass_settings.dart';
 export 'src/glass_surface.dart';

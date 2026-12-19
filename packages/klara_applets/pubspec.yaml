@@ -1,0 +1,23 @@
+name: klara_applets
+description: Klara Applets - the items on the right of the Pane, their panels and the system services behind them.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  dbus: ^0.8.1
+  intl: ^0.20.2
+  xml: ">=6.6.1 <8.0.0"
+  klara_core:
+    path: ../klara_core
+  klara_ui:
+    path: ../klara_ui
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

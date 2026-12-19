@@ -117,8 +117,8 @@ Finder работи в процеса на обвивката, но прозор
   Show Desktop in Finder). Папките се следят (`watch`) и се обновяват сами.
 - **Quick Look** (Space или ⌘Y): стъклен панел с изображение, началото на
   текстов файл или голяма икона; ←/→ минават през файловете, Space/Esc затварят.
-- **Само четене:** `LocalFileProvider` не трие, не мести и не преименува.
-  Записът ще дойде с композитора и с инсталирането на AppImage.
+- **Запис:** `FileOps` мести, копира, преименува и трие в коша; `FinderService`
+  пази история за ⌘Z. Изпразване на коша и „Delete Immediately“ питат и не се връщат.
 - Dock: Downloads и Trash отварят Finder на съответното място; „Show in
   Finder“ на приложение отваря Applications.
 
@@ -250,9 +250,76 @@ klara/tools/run-nested.sh -s klara/build/klara-demo-client
 - *Къде се пуска:* `run-nested.sh` пуска Klara като прозорец в текущата
   Wayland/X11 сесия (в WSLg: прозорец на Windows).
 - *Променливи за Sora:* `KLARA_COMPOSITOR=1` избира `WaylandShell`;
-  `KLARA_DEMO_CLIENT` добавя „Demo“ в Dock; `KLARA_TERMINAL` (по
-  подразбиране `foot`) е командата на Skal.
+  `KLARA_DEMO_CLIENT` добавя „Demo“ в Dock; `KLARA_TERMINAL` е
+  командата, с която се пускат конзолни програми (по подразбиране `skal`);
+  `KLARA_SKAL` сочи помощната програма на Skal, ако не е до `klara`.
 - *Debug лог:* `KLARA_DEBUG=1`.
+
+## Pod — AppImage приложенията
+
+Услугата е описана в [Pod/README.md](../Pod/README.md). Накратко как я
+ползва обвивката:
+
+- `packages/klara_pod`: `PodService` държи каталога през `ttbusd`, свързва се
+  сам и продължава да опитва. Без `appd` обвивката работи, но без AppImage.
+- `WaylandShell` добавя всяко приложение като `pod.<package_id>`. Прозорецът се
+  разпознава по cgroup на процеса, който Klara праща в `map`, а не по `app_id`.
+- Quit затваря прозорците, за да може приложението да попита за запис. Каквото
+  остане след три секунди, се спира с `app.stop`.
+- Finder: Applications е `~/Applications`. Двоен клик върху `.AppImage` или
+  пускане в Applications го инсталира, „Uninstall…“ го маха.
+- Launchpad (`sora/lib/src/launchpad.dart`, `F4` или иконата в Dock) показва
+  целия каталог и инсталациите в ход. `launchpadIndex` се смята при всяка промяна.
+- `shellTakesKeyboard`: Launchpad и диалозите вземат клавиатурата от клиента.
+
+## Skal — терминалът
+
+Прозорците рисува Sora; псевдотерминалът е на малка програма на C.
+
+- `skal/skal.c` държи pty и си говори със Sora с рамки (описани в началото на
+  файла). `skal --stdio` е за табовете. `skal [команда]` отваря нов прозорец
+  през `$XDG_RUNTIME_DIR/klara-skal-$WAYLAND_DISPLAY.sock`; така тръгват
+  програмите с `Terminal=true` от Finder и Pod. Когато Sora изчезне,
+  програмата получава SIGHUP.
+- `packages/klara_vt` е емулаторът: поправено копие на xterm.dart (MIT).
+  Разликите са в неговия README и в `test/repairs_test.dart`.
+- `packages/klara_skal`: `SkalService` → `SkalWindow` → `SkalTab` → `SkalPane` →
+  `SkalSession`. Изходът се обработва на порции до 6 ms; при над 1 MB чакащи
+  данни четенето спира и програмата чака.
+- *Клавиши:* `Super` е ⌘ (`⌘T` таб, `⌘D`/`⇧⌘D` раздели, `⌘W` затвори, `⌘F`
+  търси, `⌘K` изчисти, `⌘+/−/0` шрифт, `⌘,` настройки). Работят и
+  `Ctrl+Shift+C/V/T/N/W/F`. `Ctrl+буква` е по физическия клавиш, когато
+  подредбата не е латинска. `Ctrl+←/→/↑/↓`, F3 и F4 остават на обвивката.
+- *Мишка:* отива при програмата, ако тя я иска; с `Shift` маркира текст.
+  `⌘`/`Ctrl`+клик отваря връзка, средният бутон поставя маркираното.
+- *Затваряне:* `ShellController.registerCloseGuard` позволява на приложение в
+  обвивката да задържи прозорец. Skal пита, ако още работи програма.
+- *Настройки:* `~/.config/klara/skal.json`.
+- *Клипборд:* `klara/src/clipboard.c` свързва `Clipboard` на Flutter с Wayland.
+  Клипбордът на Windows не е свързан, когато Klara е прозорец в WSLg.
+
+## Сесия, вход и акаунти
+
+Инсталиране и клавиши: [session/README.md](../session/README.md).
+
+- **Вход.** greetd пуска Klara като „greeter“ (`KLARA_GREETER=1`). `GreeterApp`
+  чете хората от `/etc/passwd` и говори с greetd през `GreetdClient`. След
+  вярна парола Klara излиза и greetd пуска `klara-session`.
+- **Заключване.** `SessionController.lock()` първо казва на композитора
+  (`lock`), който спира входа и скрива клиентите, после рисува `LoginView`.
+  `sessiond` проверява паролата с PAM и пази сън (inhibitor), докато екранът
+  не е покрит. Sora решава дали е заключено: загубен `sessiond` не отключва.
+- **Бездействие.** Композиторът мери времето (`idle`) и уважава
+  `idle-inhibit` на видео плейърите.
+- **Изход, рестарт, изключване.** Първо затваря приложенията. Което остане с
+  отворен прозорец, спира изхода с въпрос. Отворените програми и папки се
+  връщат при следващия вход (`~/.local/state/klara/`).
+- **Акаунти.** System Settings → `sessiond` → AccountsService през D-Bus.
+  polkit решава, а `sessiond` е неговият агент: въпросът за парола е диалог
+  на Sora.
+- **Писане.** Klara праща само клавиши. `KeyboardTextInput` ги превръща в текст,
+  а повтарянето на задържан клавиш е в `input.c`. Още няма методи за въвеждане
+  (compose, CJK).
 
 ## Отложено за по-късен етап
 
@@ -264,7 +331,7 @@ Widgets и оркестрацията на AppImage (инсталиране с d
 
 1. Да се показват етикетите на работещите приложения в Control Center и в
    истински System Settings (вместо dev клавишите Ctrl+Shift+T/D).
-2. Запис във Finder (нова папка, преименуване, кош) заедно с AppImage.
+2. ~~Запис във Finder и AppImage.~~ Готово.
 3. Impeller fragment shader за Liquid Glass върху кеширан тапет (вместо
    `BackdropFilter`).
 4. Klara: external textures (клиентите в Genie, Exposé и миниатюрите),

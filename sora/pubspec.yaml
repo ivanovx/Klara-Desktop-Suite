@@ -21,6 +21,12 @@ dependencies:
     path: ../packages/klara_finder
   klara_wayland:
     path: ../packages/klara_wayland
+  klara_pod:
+    path: ../packages/klara_pod
+  klara_session:
+    path: ../packages/klara_session
+  klara_skal:
+    path: ../packages/klara_skal
 
 dev_dependencies:
   flutter_test:

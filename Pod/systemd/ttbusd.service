@@ -1,0 +1,11 @@
+[Unit]
+Description=Klara message bus
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/ttbusd
+Restart=on-failure
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target
