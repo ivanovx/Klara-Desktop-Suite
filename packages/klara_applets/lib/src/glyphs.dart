@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 /// Signs of the applets, drawn as vectors so they take any colour and size.
-enum AppletGlyph { battery, charging, wifi, wifiOff, ethernet, bluetooth, bluetoothOff, sun, speaker, speakerOff, microphone, keyboard, appearance, controlCenter, lock, headphones, device;
+enum AppletGlyph { battery, charging, wifi, wifiOff, ethernet, bluetooth, bluetoothOff, sun, speaker, speakerOff, microphone, keyboard, appearance, controlCenter, lock, headphones, device, bell, moon, music, play, pause, next, previous;
 
   /// Width for a height of 1.
   double get aspect => switch (this) {
@@ -150,6 +150,43 @@ class _Painter extends CustomPainter {
       case AppletGlyph.device:
         canvas.drawRRect(box(0.1, 0.16, 0.9, 0.7, 0.08), line(0.08));
         poly([(0.34, 0.88), (0.66, 0.88)], line(0.08));
+      case AppletGlyph.bell:
+        final p = Path()
+          ..moveTo(0.14 * h, 0.74 * h)
+          ..quadraticBezierTo(0.25 * h, 0.62 * h, 0.25 * h, 0.42 * h)
+          ..cubicTo(0.25 * h, 0.06 * h, 0.75 * h, 0.06 * h, 0.75 * h, 0.42 * h)
+          ..quadraticBezierTo(0.75 * h, 0.62 * h, 0.86 * h, 0.74 * h)
+          ..close();
+        canvas
+          ..drawPath(p, line(0.08))
+          ..drawArc(Rect.fromCircle(center: Offset(0.5 * h, 0.82 * h), radius: 0.11 * h), 0, math.pi, true, fill);
+      case AppletGlyph.moon:
+        canvas.drawPath(
+          Path.combine(
+            PathOperation.difference,
+            Path()..addOval(Rect.fromCircle(center: Offset(0.47 * h, 0.53 * h), radius: 0.4 * h)),
+            Path()..addOval(Rect.fromCircle(center: Offset(0.68 * h, 0.35 * h), radius: 0.34 * h)),
+          ),
+          fill,
+        );
+      case AppletGlyph.music:
+        canvas
+          ..drawOval(Rect.fromCenter(center: Offset(0.26 * h, 0.78 * h), width: 0.3 * h, height: 0.24 * h), fill)
+          ..drawOval(Rect.fromCenter(center: Offset(0.72 * h, 0.7 * h), width: 0.3 * h, height: 0.24 * h), fill);
+        poly([(0.37, 0.78), (0.37, 0.2), (0.83, 0.12), (0.83, 0.7)], line(0.08));
+        poly([(0.37, 0.27), (0.83, 0.19)], line(0.12));
+      case AppletGlyph.play:
+        poly([(0.22, 0.1), (0.88, 0.5), (0.22, 0.9)], fill, close: true);
+      case AppletGlyph.pause:
+        canvas
+          ..drawRRect(box(0.2, 0.1, 0.42, 0.9, 0.05), fill)
+          ..drawRRect(box(0.58, 0.1, 0.8, 0.9, 0.05), fill);
+      case AppletGlyph.next:
+        poly([(0.1, 0.16), (0.68, 0.5), (0.1, 0.84)], fill, close: true);
+        canvas.drawRRect(box(0.72, 0.16, 0.86, 0.84, 0.04), fill);
+      case AppletGlyph.previous:
+        poly([(0.9, 0.16), (0.32, 0.5), (0.9, 0.84)], fill, close: true);
+        canvas.drawRRect(box(0.14, 0.16, 0.28, 0.84, 0.04), fill);
     }
   }
 

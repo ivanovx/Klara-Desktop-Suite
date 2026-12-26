@@ -29,6 +29,10 @@ class AppearanceApplet extends AppletBase {
   double get transparency => pref('transparency', 1.0).clamp(0.0, 1.0);
   set transparency(double v) => setPref('transparency', v);
 
+  /// File name of the wallpaper; '' is the painted one.
+  String get wallpaper => pref('wallpaper', '');
+  set wallpaper(String v) => setPref('wallpaper', v);
+
   void _update() => _glass.value = GlassSettingsData(dark: dark, reduceTransparency: reduceTransparency, transparency: transparency);
 
   @override

@@ -56,6 +56,46 @@ class AppletHost extends ChangeNotifier implements AppletContext {
   @override
   List<Applet> get applets => List.unmodifiable(_applets);
 
+  /// One that comes later (a program's status item). It goes where it was the
+  /// last time, else before [before], else to the left end.
+  void add(Applet a, {String? before}) {
+    final rank = _order.indexOf(a.id);
+    int at;
+    if (rank >= 0) {
+      at = _applets.indexWhere((x) => _order.indexOf(x.id) > rank);
+      if (at < 0) at = _applets.length;
+    } else {
+      at = before == null ? 0 : _applets.indexWhere((x) => x.id == before);
+      if (at < 0) at = 0;
+    }
+    _applets.insert(at, a);
+    a
+      ..attach(this)
+      ..addListener(notifyListeners);
+    notifyListeners();
+  }
+
+  /// Takes [id] away for now; its place and preferences are kept.
+  void remove(String id) {
+    final a = byId(id);
+    if (a == null) return;
+    _applets.remove(a);
+    a
+      ..removeListener(notifyListeners)
+      ..dispose();
+    notifyListeners();
+  }
+
+  /// The order to remember: also of those not here now, each after the one
+  /// it followed.
+  List<String> _fullOrder() {
+    final out = [for (final a in _applets) a.id];
+    for (final (i, id) in _order.indexed) {
+      if (!out.contains(id)) out.insert(i == 0 ? 0 : out.indexOf(_order[i - 1]) + 1, id);
+    }
+    return out;
+  }
+
   Applet? byId(String id) => _applets.where((a) => a.id == id).firstOrNull;
 
   /// The ones with a place in the Pane now, left to right.
@@ -73,7 +113,7 @@ class AppletHost extends ChangeNotifier implements AppletContext {
     final at = before == null ? -1 : _applets.indexWhere((x) => x.id == before);
     _applets.insert(at < 0 ? _applets.length : at, a);
     if (_applets.indexOf(a) == was) return;
-    _order = [for (final x in _applets) x.id];
+    _order = _fullOrder();
     _dirty();
   }
 
@@ -125,7 +165,7 @@ class AppletHost extends ChangeNotifier implements AppletContext {
       _file.parent.createSync(recursive: true);
       final tmp = File('${_file.path}.new')
         ..writeAsStringSync(const JsonEncoder.withIndent('  ').convert({
-          'order': [for (final a in _applets) a.id],
+          'order': _fullOrder(),
           'applets': _prefs,
         }));
       tmp.renameSync(_file.path);

@@ -86,6 +86,9 @@ abstract interface class Applet implements Listenable {
   /// Its part of Control Centre. [open] goes to the full panel.
   Widget buildTile(BuildContext context, VoidCallback open);
 
+  /// The item was pressed. True: that was all, no panel opens.
+  bool onPressed();
+
   /// The wheel over the item; positive is up.
   void onScroll(double steps);
 
@@ -175,6 +178,8 @@ abstract class AppletBase extends ChangeNotifier implements Applet {
   String? get settingsPage => null;
   @override
   Widget buildTile(BuildContext context, VoidCallback open) => const SizedBox.shrink();
+  @override
+  bool onPressed() => false;
   @override
   void onScroll(double steps) {}
 

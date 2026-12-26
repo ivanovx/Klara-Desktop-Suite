@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   klara_applets:
     path: ../packages/klara_applets
+  klara_freedesktop:
+    path: ../packages/klara_freedesktop
   klara_core:
     path: ../packages/klara_core
   klara_ui:

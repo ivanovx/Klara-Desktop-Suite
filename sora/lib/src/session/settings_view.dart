@@ -7,12 +7,13 @@ import 'package:klara_session/klara_session.dart';
 import 'package:klara_ui/klara_ui.dart';
 
 import 'session_controller.dart';
+import 'wallpaper_page.dart';
 import 'widgets.dart';
 
 const _muted = Color(0x8C000000);
 const _red = Color(0xFFD70015);
 
-/// The page System Settings shows: 'account', 'people', 'lock' or one of
+/// The page System Settings shows: 'account', 'people', 'lock', 'wallpaper' or one of
 /// [AppletSettings.pages]. Set from outside to open it there.
 final ValueNotifier<String> settingsPage = ValueNotifier('account');
 
@@ -76,6 +77,7 @@ class _SettingsViewState extends State<SettingsView> {
                     const SizedBox(height: 8),
                     _side('people', Text('Users & Groups', style: uiText())),
                     _side('lock', Text('Lock Screen', style: uiText())),
+                    _side('wallpaper', Text('Wallpaper', style: uiText())),
                     const SizedBox(height: 10),
                     for (final e in AppletSettings.pages.entries) _side(e.key, Text(e.value, style: uiText())),
                   ]),
@@ -90,6 +92,7 @@ class _SettingsViewState extends State<SettingsView> {
                             'account' => _mine(me),
                             'people' => _people(),
                             'lock' => _lock(),
+                            'wallpaper' => const WallpaperPage(),
                             final p => AppletSettings(page: p, applets: widget.applets, openSheet: _open, closeSheet: _close),
                           },
                         ),

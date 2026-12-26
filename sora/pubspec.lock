@@ -151,6 +151,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  klara_freedesktop:
+    dependency: "direct main"
+    description:
+      path: "../packages/klara_freedesktop"
+      relative: true
+    source: path
+    version: "0.1.0"
   klara_pane:
     dependency: "direct main"
     description:

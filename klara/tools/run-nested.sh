@@ -8,6 +8,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 export KLARA_DEMO_CLIENT="${KLARA_DEMO_CLIENT:-$root/klara/build/klara-demo-client}"
 # Terminal programs started by others open a window of Skal.
 export KLARA_TERMINAL="${KLARA_TERMINAL:-$root/klara/build/skal}"
+export KLARA_WALLPAPERS="${KLARA_WALLPAPERS:-$root/wallpapers}"
 pids=()
 # GTK and Qt programs in the look of the desktop, as long as Klara runs.
 style="$root/style" qt_plugins="$root/klara/build"

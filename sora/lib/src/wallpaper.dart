@@ -1,13 +1,56 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
+
+import 'wallpapers.dart';
+
+/// The chosen wallpaper, wherever the desktop shows it.
+class KlaraWallpaper extends StatelessWidget {
+  const KlaraWallpaper({super.key});
+
+  @override
+  Widget build(BuildContext context) => WallpaperView(WallpaperScope.of(context)?.current ?? const WallpaperChoice('', ''));
+}
+
+/// Fills its place with [choice]. Photos are decoded once for the screen and
+/// once for all small pictures, never in full.
+class WallpaperView extends StatelessWidget {
+  const WallpaperView(this.choice, {super.key});
+
+  final WallpaperChoice choice;
+
+  static const _small = 480;
+
+  @override
+  Widget build(BuildContext context) {
+    final file = choice.file;
+    if (file == null) return const _Dunes();
+    return LayoutBuilder(builder: (context, box) {
+      final ratio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
+      // Wide enough also when a 3:2 photo is cut at the sides.
+      final width = (math.max(box.maxWidth, box.maxHeight * 1.5) * ratio).ceil();
+      return RepaintBoundary(
+        child: Image(
+          image: ResizeImage(FileImage(file), width: math.max(width, _small)),
+          fit: BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+          excludeFromSemantics: true,
+          frameBuilder: (_, child, frame, sync) => sync || frame != null ? child : const ColoredBox(color: Color(0xFF3A3A40), child: SizedBox.expand()),
+          errorBuilder: (_, _, _) => const _Dunes(),
+        ),
+      );
+    });
+  }
+}
 
 /// "Klara Dunes": a procedural wallpaper of soft, layered silk ribbons in
 /// warm sand fading to cool slate. Painted once and cached by the
 /// RepaintBoundary, so glass surfaces blur a static layer.
-class KlaraWallpaper extends StatelessWidget {
-  const KlaraWallpaper({super.key});
-
-  /// The top strip is dark enough for white Pane text.
-  static const Brightness topBrightness = Brightness.dark;
+class _Dunes extends StatelessWidget {
+  const _Dunes();
 
   @override
   Widget build(BuildContext context) => const RepaintBoundary(

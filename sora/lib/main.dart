@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:klara_applets/klara_applets.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_finder/klara_finder.dart';
+import 'package:klara_freedesktop/klara_freedesktop.dart';
 import 'package:klara_pod/klara_pod.dart';
 import 'package:klara_session/klara_session.dart';
 import 'package:klara_skal/klara_skal.dart';
@@ -19,6 +20,7 @@ import 'src/session/greeter.dart';
 import 'src/session/session_controller.dart';
 import 'src/session/session_overlay.dart';
 import 'src/session/settings_view.dart';
+import 'src/wallpapers.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -88,11 +90,42 @@ class _SoraAppState extends State<SoraApp> {
     },
   );
 
+  late final Wallpapers _wallpapers = Wallpapers(chosen: _applets.appearance.wallpaper, onChosen: (id) => _applets.appearance.wallpaper = id);
+
+  /// What other programs find on the session D-Bus.
+  late final FreedesktopServices _freedesktop = FreedesktopServices(
+    applets: _applets.host,
+    notifications: NotificationService(activationToken: () async => switch (_shell) { final WaylandShell s => s.activationToken(), _ => null })
+      ..onOpen = (n) {
+        if (_sender(n) case final app?) _shell.activate(app.id);
+      },
+    iconOf: (n) => n.icon.isNotEmpty ? n.icon : _sender(n)?.iconName ?? n.desktopEntry ?? '',
+    files: FileManagerService(
+      showFolder: _finder.openFolder,
+      showItems: (folder, items) => _finder.openFolder(folder, select: items),
+      showInfo: _finder.showInfoOf,
+    ),
+    screenSaver: ScreenSaverService(lock: _session.lock, onActivity: _session.userActive),
+  );
+
+  /// The app behind a notification, by its desktop file or its name.
+  AppEntry? _sender(AppNotification n) {
+    final entry = n.desktopEntry?.toLowerCase(), name = n.appName.toLowerCase();
+    return _shell.catalog.where((a) => a.id.toLowerCase() == entry).firstOrNull ?? _shell.catalog.where((a) => name.isNotEmpty && a.name.toLowerCase() == name).firstOrNull;
+  }
+
+  void _screenNeeded() => _session.awake = _freedesktop.screenSaver.inhibited;
+  void _lockChanged() => _freedesktop.screenSaver.active = _session.locked;
+
   @override
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
     _session.restore();
+    _freedesktop.screenSaver.addListener(_screenNeeded);
+    _session.addListener(_lockChanged);
+    // In a window on another desktop these are that desktop's.
+    if (Platform.environment['KLARA_COMPOSITOR'] == '1') _freedesktop.start();
     _skal.listen();
     _applets.host.onOpenSettings = (page) {
       settingsPage.value = page;
@@ -112,6 +145,9 @@ class _SoraAppState extends State<SoraApp> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_onKey);
     _shell.removeListener(_windowKeyboard);
+    _session.removeListener(_lockChanged);
+    _freedesktop.dispose();
+    _wallpapers.dispose();
     _applets.dispose();
     _session.dispose();
     _sessionService.dispose();
@@ -143,7 +179,7 @@ class _SoraAppState extends State<SoraApp> {
   /// client; here they come from the host window. Ctrl stands in for the
   /// macOS Control key (Spaces, Mission Control) on a development host.
   bool _onKey(KeyEvent event) {
-    if (_applets.handleKey(event)) return true; // also on the lock screen
+    if (_applets.handleKey(event) || _freedesktop.mediaApplet.handleKey(event)) return true; // also on the lock screen
     if (event is KeyUpEvent) return false;
     // The lock screen and session dialogs have the keyboard to themselves.
     if (_session.locked || _session.dialog != null || _sessionService.authRequests.isNotEmpty) return false;
@@ -225,10 +261,13 @@ class _SoraAppState extends State<SoraApp> {
         builder: (_, glass, child) => GlassSettings(data: glass, child: child!),
         child: DefaultTextStyle(
           style: KlaraTokens.text,
-          child: SessionOverlay(controller: _session, keyboard: _applets.keyboard, child: child!),
+          child: WallpaperScope(
+            wallpapers: _wallpapers,
+            child: SessionOverlay(controller: _session, keyboard: _applets.keyboard, child: child!),
+          ),
         ),
       ),
-      home: Desktop(shell: _shell, finder: _finder, pods: _pods, session: _session, skal: _skal, applets: _applets, onSystemAction: _onSystemAction),
+      home: Desktop(shell: _shell, finder: _finder, pods: _pods, session: _session, skal: _skal, applets: _applets, freedesktop: _freedesktop, onSystemAction: _onSystemAction),
     );
   }
 }

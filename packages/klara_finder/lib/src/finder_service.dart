@@ -953,6 +953,12 @@ class FinderService extends ChangeNotifier {
 
   // ── Get Info ─────────────────────────────────────────────────────────────
 
+  /// Get Info for something named from outside.
+  Future<void> showInfoOf(String path) async {
+    final e = await files.stat(path);
+    if (e != null) await showInfo(e);
+  }
+
   Future<void> showInfo(FileEntry e) async {
     final info = InfoState(e);
     _info = info;

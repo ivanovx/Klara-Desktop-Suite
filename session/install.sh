@@ -55,6 +55,9 @@ if compgen -G "$root/klara/build/styles/libklarastyle*.so" >/dev/null; then
 else
 	echo "no Qt look: install qt6-base-dev (and qtbase5-dev) and build Klara again if you want it" >&2
 fi
+rm -rf "$D$share/wallpapers"
+install -d "$D$share/wallpapers"
+install -m644 "$root"/wallpapers/*.jpg "$D$share/wallpapers/"
 rm -rf "$D$share/flutter_assets.new"
 cp -r "$root/sora/build/flutter_assets" "$D$share/flutter_assets.new"
 chmod -R u=rwX,go=rX "$D$share/flutter_assets.new"

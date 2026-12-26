@@ -1,0 +1,21 @@
+name: klara_freedesktop
+description: The freedesktop.org services programs expect from a desktop, on the session D-Bus - notifications, status items, media players, "show in folder", keeping the screen on.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  dbus: ^0.8.1
+  klara_applets:
+    path: ../klara_applets
+  klara_ui:
+    path: ../klara_ui
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

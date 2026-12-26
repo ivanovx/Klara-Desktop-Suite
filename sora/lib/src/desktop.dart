@@ -4,6 +4,7 @@ import 'package:klara_applets/klara_applets.dart';
 import 'package:klara_core/klara_core.dart';
 import 'package:klara_dock/klara_dock.dart';
 import 'package:klara_finder/klara_finder.dart';
+import 'package:klara_freedesktop/klara_freedesktop.dart';
 import 'package:klara_pane/klara_pane.dart';
 import 'package:klara_pod/klara_pod.dart';
 import 'package:klara_skal/klara_skal.dart';
@@ -16,6 +17,7 @@ import 'session/settings_view.dart';
 import 'sim_window.dart';
 import 'spaces_bar.dart';
 import 'wallpaper.dart';
+import 'wallpapers.dart';
 import 'window_layer.dart';
 
 /// The whole desktop as one Flutter tree, bottom to top:
@@ -25,7 +27,7 @@ import 'window_layer.dart';
 /// When the top window is fullscreen, Pane and Dock slide away and come
 /// back while the pointer touches the top / bottom screen edge.
 class Desktop extends StatefulWidget {
-  const Desktop({super.key, required this.shell, required this.finder, required this.pods, required this.session, required this.skal, required this.applets, required this.onSystemAction});
+  const Desktop({super.key, required this.shell, required this.finder, required this.pods, required this.session, required this.skal, required this.applets, required this.freedesktop, required this.onSystemAction});
 
   final ShellController shell;
   final FinderService finder;
@@ -33,6 +35,7 @@ class Desktop extends StatefulWidget {
   final SessionController session;
   final SkalService skal;
   final KlaraApplets applets;
+  final FreedesktopServices freedesktop;
   final ValueChanged<String> onSystemAction;
 
   @override
@@ -217,14 +220,21 @@ class _DesktopState extends State<Desktop> {
                     child: Pane(
                       controller: shell,
                       // Over a fullscreen window the bar needs its own backdrop.
-                      backdropBrightness: fullscreen ? Brightness.light : KlaraWallpaper.topBrightness,
+                      backdropBrightness: fullscreen ? Brightness.light : WallpaperScope.of(context)?.topBrightness ?? Brightness.dark,
                       solid: fullscreen,
                       applets: widget.applets.host,
                       onSystemAction: widget.onSystemAction,
                     ),
                   ),
                 ),
-                Positioned(top: KlaraTokens.paneHeight + 14, right: 14, child: AppletHud(host: widget.applets.host)),
+                Positioned(
+                  top: KlaraTokens.paneHeight + 14,
+                  right: 14,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.end, spacing: 10, children: [
+                    AppletHud(host: widget.applets.host),
+                    NotificationBanners(service: widget.freedesktop.notifications, iconOf: widget.freedesktop.notificationsApplet.iconOf),
+                  ]),
+                ),
                 Positioned(
                   left: 0,
                   right: 0,

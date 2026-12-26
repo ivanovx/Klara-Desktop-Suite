@@ -54,6 +54,25 @@ void main() {
     again.dispose();
   });
 
+  test('host: one that comes later finds its place again, also after a restart', () {
+    final h = AppletHost([Plain('a'), Plain('b')], file: file)
+      ..add(Plain('x'))
+      ..add(Plain('y'), before: 'b');
+    expect(h.applets.map((a) => a.id), ['x', 'a', 'y', 'b']);
+    h
+      ..move('x', before: 'b')
+      ..remove('x')
+      ..move('y', before: 'a'); // while x is away
+    expect(h.applets.map((a) => a.id), ['y', 'a', 'b']);
+    h.dispose();
+
+    final again = AppletHost([Plain('a'), Plain('b')], file: file)
+      ..add(Plain('x'))
+      ..add(Plain('y'));
+    expect(again.applets.map((a) => a.id), ['y', 'x', 'a', 'b']); // x still follows y
+    again.dispose();
+  });
+
   test('a damaged file gives the defaults', () {
     file.writeAsStringSync('{"order": 3');
     final h = AppletHost([Plain('a')], file: file);

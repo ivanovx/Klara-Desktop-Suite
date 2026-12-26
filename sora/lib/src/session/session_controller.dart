@@ -121,8 +121,20 @@ class SessionController extends ChangeNotifier {
 
   void _applyIdle() {
     final s = shell;
-    if (s is WaylandShell) s.setIdleTimeout(lockAfter <= 0 ? null : Duration(minutes: lockAfter));
+    if (s is WaylandShell) s.setIdleTimeout(lockAfter <= 0 || _awake ? null : Duration(minutes: lockAfter));
   }
+
+  bool _awake = false;
+
+  /// A program needs the screen (a film, a call): no locking by itself.
+  set awake(bool v) {
+    if (v == _awake) return;
+    _awake = v;
+    _applyIdle();
+  }
+
+  /// As if the user had touched something: the wait starts again.
+  void userActive() => _applyIdle();
 
   // ── lock ─────────────────────────────────────────────────────────────────
 

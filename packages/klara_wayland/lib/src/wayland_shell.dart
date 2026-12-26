@@ -566,16 +566,21 @@ class WaylandShell extends SimulatedShell {
     _spawn(appId, exec);
   }
 
+  /// Lets a program prove to xdg-activation that the user asked for it.
+  Future<String?> activationToken() async {
+    final t = await _channel.invokeMethod<Object?>('activationToken').catchError((Object _) => null);
+    return t is String && t.isNotEmpty ? t : null;
+  }
+
   Future<void> _spawn(String appId, List<String> exec) async {
     try {
-      // Lets the program prove to xdg-activation that the user started it.
-      final token = await _channel.invokeMethod<Object?>('activationToken').catchError((Object _) => null);
+      final token = await activationToken();
       final p = await Process.start(
         exec.first,
         exec.sublist(1),
         mode: ProcessStartMode.inheritStdio,
         environment: {
-          if (token is String && token.isNotEmpty) ...{'XDG_ACTIVATION_TOKEN': token, 'DESKTOP_STARTUP_ID': token},
+          if (token != null) ...{'XDG_ACTIVATION_TOKEN': token, 'DESKTOP_STARTUP_ID': token},
         },
       );
       _pidApp[p.pid] = appId;

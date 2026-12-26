@@ -235,7 +235,7 @@ class _PaneState extends State<Pane> {
         _dragging = a.id;
         _dragAt = e.position;
       });
-    } else {
+    } else if (_open != null || !a.onPressed()) {
       _onTitleDown(_StatusSlot(a.id));
     }
   }

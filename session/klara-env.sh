@@ -1,6 +1,7 @@
 # Shared by klara-session and klara-greeter (sourced, not run).
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 share="$(dirname "$here")/share/klara"
+export KLARA_WALLPAPERS="${KLARA_WALLPAPERS:-$share/wallpapers}"
 
 # The layout chosen for the whole computer, unless the person set their own.
 if [ -r /etc/default/keyboard ] && [ -z "${XKB_DEFAULT_LAYOUT:-}" ]; then

@@ -30,6 +30,7 @@ widget-и над слоя с прозорци.
 | `packages/klara_ui` | Liquid Glass: `GlassSurface`, `GlassSettings` (Reduce Transparency, прозрачност, тъмно стъкло), `GlassMenuPanel`/`showGlassMenu`, `AppIcon` (freedesktop имена → SVG), `KlaraLogo`, токени |
 | `packages/klara_dock` | Dock: `DockLayout` (чиста математика, с тестове), `Dock`, `DockBounce` |
 | `packages/klara_pane` | Pane: менюта и мястото на аплетите вдясно |
+| `packages/klara_freedesktop` | Услугите на freedesktop.org по session D-Bus: известия, икони на програми, плейъри, FileManager1, ScreenSaver |
 | `packages/klara_applets` | Аплетите: договор `Applet`, обща основа `AppletBase`, `AppletHost`, услугите под тях и страниците им в System Settings |
 | `packages/klara_finder` | Finder в процеса на обвивката: `FinderService`, прозорци (Icons / List / Columns / Gallery), живият десктоп, Quick Look |
 | `packages/klara_wayland` | `WaylandShell` (бекенд върху композитора), `ClientSurface` (мястото на клиент), `ClientPictures` (как изглеждат клиентите), `ClientLayout` (къде са и кой ги рисува) |
@@ -98,6 +99,9 @@ System Settings → Menu Bar.
 | Date & Time | часовникът и `timedate1`; имената на дни и месеци са от `intl` |
 | Appearance, Control Centre | самата Sora |
 
+Още три идват от `klara_freedesktop`: Now Playing, Notifications и иконите на
+програмите (виж „freedesktop.org и D-Bus“).
+
 Аплетите говорят направо със системните услуги, не през `ttbusd`. Аплет без
 услуга или хардуер не се показва в Pane, а System Settings казва защо го няма.
 `BusMirror` държи живо копие на обектите на една D-Bus услуга и се оправя, ако
@@ -111,9 +115,50 @@ System Settings → Menu Bar.
 При кирилица бързите клавиши остават по латинската буква на клавиша.
 Екраните за вход и заключване показват езика.
 
-**Граници.** Няма известия, затова няма и аплет „Не безпокойте“. Няма мрежи с
+**Граници.** Няма мрежи с
 фирмен вход (802.1X), VPN и яркост на външни монитори. Текстовете на Klara са
 само на английски.
+
+## Тапет
+
+System Settings → Wallpaper предлага рисувания „Klara Dunes“ и снимките от
+`wallpapers/` (`KLARA_WALLPAPERS`, инсталирани в `share/klara/wallpapers`). Нова
+снимка в папката се появява сама при следващото пускане. Изборът се пази по име
+на файл в `applets.json`. Снимката се декодира до размера на екрана. По
+яркостта на горния ѝ край Pane избира бял или черен текст. Екранът за заключване
+показва същия тапет; екранът за вход винаги е с „Klara Dunes“, защото още не
+знае кой влиза.
+
+## freedesktop.org и D-Bus
+
+Каналът между Klara и чуждите програми е **session D-Bus**. Пакетът
+`packages/klara_freedesktop` държи една връзка (`FreedesktopServices`) и на нея
+услугите, които всяка Linux програма търси от десктопа:
+
+| Услуга | За какво | В Klara |
+|---|---|---|
+| `org.freedesktop.Notifications` | известия с бутони, картина и напредък | банери горе вдясно, аплет Notifications, „Не безпокойте“ |
+| `org.kde.StatusNotifierWatcher` + `com.canonical.dbusmenu` | икони на програми с меню | по един аплет за всяка икона |
+| `org.mpris.MediaPlayer2.*` | какво свири | аплет Now Playing, плочка в Control Centre, медийните клавиши |
+| `org.freedesktop.FileManager1` | „Покажи в папката“ | прозорец на Finder с избрания файл |
+| `org.freedesktop.ScreenSaver` | филм или разговор пази екрана от заключване | спира `lockAfter`, докато програмата го иска |
+
+- `BusObject` описва един обект веднъж. По описанието се проверяват
+  извикванията и се прави introspection.
+- Известие, икона и забрана за заключване са само на връзката, която ги е
+  създала: друга програма не може да ги промени, а сигналите отиват само при
+  нея. Когато програмата си тръгне, иконата и забраната ѝ изчезват.
+- Програма може да заключи екрана, но не и да го отключи.
+- Обложки от мрежата не се теглят.
+- Имената се вземат само в Klara (`KLARA_COMPOSITOR=1`). Ако друг вече държи
+  някое, Klara не му го взима и System Settings казва защо няма известия.
+- `ttbusd` остава вътрешният канал между Sora, `appd` и `sessiond`.
+
+Тестовете вървят срещу истински `dbus-daemon`: този в `package:dbus` не съобщава,
+че програма си е тръгнала.
+
+**Още няма:** собствен портал (тъмен режим за чужди програми, избор на файл),
+звук при известие, отваряне на препратки в текста му, икони по стария XEmbed.
 
 ## Прозорци — поведение и анимации
 
