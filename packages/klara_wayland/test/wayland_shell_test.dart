@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:klara_core/klara_core.dart';
@@ -99,5 +101,69 @@ void main() {
     final id = shell.windows.last.id;
     await fromCompositor('geometry', {'id': 9, 'width': 420, 'height': 310});
     expect(shell.windowById(id)!.rect.size, const Size(420, 310 + kClientTitleBarHeight));
+  });
+
+  test('keyboard layouts come from the compositor and are switched there', () async {
+    await fromCompositor('keyboard', {
+      'layouts': [
+        {'name': 'English (US)', 'short': 'us'},
+        {'name': 'Bulgarian (traditional phonetic)', 'short': 'bg'},
+      ],
+      'active': 1,
+    });
+    expect(shell.keyboardLayouts.map((l) => l.short), ['us', 'bg']);
+    expect(shell.activeKeyboardLayout, 1);
+    shell.setKeyboardLayout(0);
+    expect(calls('setLayout').single.arguments, {'index': 0});
+    expect(shell.activeKeyboardLayout, 1); // until the compositor confirms
+  });
+
+  test('room reserved by panels shrinks the work area once', () async {
+    const base = Rect.fromLTRB(0, 30, 1440, 800);
+    shell.setScreen(const Size(1440, 900), base);
+    expect(calls('workArea').single.arguments, {'x': 0, 'y': 30, 'w': 1440, 'h': 770, 'fullscreen': false});
+    await fromCompositor('reserved', {'left': 0, 'top': 24, 'right': 0, 'bottom': 0});
+    expect(shell.workArea, const Rect.fromLTRB(0, 54, 1440, 800));
+    shell.setScreen(const Size(1440, 900), base); // the UI reports again on rebuild
+    expect(shell.workArea, const Rect.fromLTRB(0, 54, 1440, 800));
+    expect(calls('workArea'), hasLength(1));
+  });
+
+  test('attention marks a background app until it is focused', () async {
+    await fromCompositor('map', {'id': 1, 'appId': 'demo', 'title': 'a', 'width': 400, 'height': 300, 'pid': 0});
+    await fromCompositor('attention', {'id': 1});
+    expect(shell.attentionApps, isEmpty); // already focused
+    shell.focusDesktop();
+    await fromCompositor('attention', {'id': 1});
+    expect(shell.attentionApps, {'demo'});
+    await fromCompositor('activate', {'id': 1});
+    expect(shell.attentionApps, isEmpty);
+  });
+
+  test('a closing window keeps its client for the close animation', () async {
+    await fromCompositor('map', {'id': 6, 'appId': 'demo', 'title': 'a', 'width': 400, 'height': 300, 'pid': 0});
+    final id = shell.windows.last.id;
+    await fromCompositor('unmap', {'id': 6});
+    expect(shell.windowById(id), isNull);
+    expect(shell.clientIdOf(id), 6);
+  });
+
+  testWidgets('client pictures are decoded; malformed ones ignored', (tester) async {
+    Future<void> frame(int id, int w, int h, int bytes) async {
+      final d = ByteData(12 + bytes)
+        ..setUint32(0, id, Endian.little)
+        ..setUint32(4, w, Endian.little)
+        ..setUint32(8, h, Endian.little);
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage('klara/frames', d, (_) {});
+    }
+
+    await tester.runAsync(() async {
+      await frame(4, 2, 3, 24);
+      await frame(5, 2, 3, 20);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    expect(shell.pictures.of(4).value?.width, 2);
+    expect(shell.pictures.of(4).value?.height, 3);
+    expect(shell.pictures.of(5).value, isNull);
   });
 }

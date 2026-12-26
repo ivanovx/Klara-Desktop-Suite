@@ -24,6 +24,7 @@ class _Item {
     this.folder,
     this.running = false,
     this.launching = false,
+    this.attention = false,
     this.pinned = false,
   });
 
@@ -34,6 +35,7 @@ class _Item {
   final DockFolder? folder;
   final bool running;
   final bool launching;
+  final bool attention;
   final bool pinned;
 
   String get label => switch (kind) {
@@ -58,6 +60,7 @@ class Dock extends StatefulWidget {
     this.onOpenFolder,
     this.onOpenTrash,
     this.onShowAppInFinder,
+    this.windowPicture,
   });
 
   final ShellController controller;
@@ -70,6 +73,9 @@ class Dock extends StatefulWidget {
 
   /// "Show in Finder" on an app icon (default: just activate Finder).
   final ValueChanged<AppEntry>? onShowAppInFinder;
+
+  /// Contents of a minimized window for its thumbnail; null: a generic window.
+  final Widget? Function(ShellWindow window)? windowPicture;
 
   /// Vertical room the Dock needs (bar + magnified icons + label).
   static double heightFor(DockMetrics m) => m.bottomMargin + m.padding + m.maxIconSize + 52;
@@ -119,6 +125,7 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
           pinned: pinned,
           running: running[app.id] == AppRunState.running,
           launching: running[app.id] == AppRunState.launching,
+          attention: c.attentionApps.contains(app.id),
         );
 
     for (final id in c.pinnedAppIds) {
@@ -318,6 +325,7 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
       item: item,
       size: size,
       hidden: hidden,
+      picture: item.window == null ? null : widget.windowPicture?.call(item.window!),
       bounceHeight: _m.iconSize * 0.6,
       onTap: () => _onTap(item),
       onMenu: (ctx) => _showMenu(item, ctx),
@@ -529,6 +537,7 @@ class _DockTile extends StatelessWidget {
     required this.onTap,
     required this.onMenu,
     this.hidden = false,
+    this.picture,
     this.onDragStart,
     this.onDragUpdate,
     this.onDragEnd,
@@ -542,6 +551,7 @@ class _DockTile extends StatelessWidget {
 
   /// Slot stays (as a gap) but the icon is drawn by the drag overlay.
   final bool hidden;
+  final Widget? picture;
   final ValueChanged<Offset>? onDragStart;
   final ValueChanged<Offset>? onDragUpdate;
   final VoidCallback? onDragEnd;
@@ -552,7 +562,7 @@ class _DockTile extends StatelessWidget {
       DockSlotKind.app => AppIcon(iconName: item.app!.iconName, size: size),
       DockSlotKind.folder => AppIcon(iconName: item.folder!.iconName, size: size),
       DockSlotKind.trash => AppIcon(iconName: 'user-trash', size: size),
-      DockSlotKind.minimized => _MinimizedThumb(window: item.window!, app: item.app, size: size),
+      DockSlotKind.minimized => _MinimizedThumb(window: item.window!, app: item.app, size: size, picture: picture),
       DockSlotKind.separator => const SizedBox.shrink(),
     };
     return GestureDetector(
@@ -563,16 +573,17 @@ class _DockTile extends StatelessWidget {
       onPanUpdate: onDragUpdate == null ? null : (d) => onDragUpdate!(d.globalPosition),
       onPanEnd: onDragEnd == null ? null : (_) => onDragEnd!(),
       onPanCancel: onDragEnd,
-      child: DockBounce(bouncing: item.launching, height: bounceHeight, child: icon),
+      child: DockBounce(bouncing: item.launching || item.attention, height: bounceHeight, child: icon),
     );
   }
 }
 
-/// Placeholder for a live window thumbnail. On Klara this becomes a scaled
-/// texture of the client's last committed buffer.
+/// Thumbnail of a minimized window: its last picture when there is one,
+/// else a generic window.
 class _MinimizedThumb extends StatelessWidget {
-  const _MinimizedThumb({required this.window, required this.app, required this.size});
+  const _MinimizedThumb({required this.window, required this.app, required this.size, this.picture});
 
+  final Widget? picture;
   final ShellWindow window;
   final AppEntry? app;
   final double size;
@@ -594,7 +605,7 @@ class _MinimizedThumb extends StatelessWidget {
               borderRadius: BorderRadius.circular(r),
               boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 4, offset: Offset(0, 1))],
             ),
-            child: Align(
+            child: picture != null ? ClipRRect(borderRadius: BorderRadius.circular(r), child: picture) : Align(
               alignment: Alignment.topLeft,
               child: Padding(
                 padding: EdgeInsets.all(size * 0.06),

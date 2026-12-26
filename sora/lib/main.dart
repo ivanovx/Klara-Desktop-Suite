@@ -49,6 +49,23 @@ class _SoraAppState extends State<SoraApp> {
   }
 
   void _onSystemAction(String id) {
+    final shell = _shell;
+    if (shell is WaylandShell) {
+      switch (id.split(':')) {
+        case ['keyboard_layout', final i]:
+          shell.setKeyboardLayout(int.parse(i));
+          return;
+        case ['display_scale', final s]:
+          shell.setScale(double.parse(s));
+          return;
+        case ['lock']:
+          _lock();
+          return;
+        case ['logout']:
+          shell.logout();
+          return;
+      }
+    }
     switch (id) {
       case 'cc_reduce_transparency':
         setState(() => _glass = _glass.copyWith(reduceTransparency: !_glass.reduceTransparency));
@@ -56,6 +73,18 @@ class _SoraAppState extends State<SoraApp> {
         setState(() => _glass = _glass.copyWith(dark: !_glass.dark));
       default:
         debugPrint('[Sora] system action: $id');
+    }
+  }
+
+  /// Any ext-session-lock program can lock Klara; `KLARA_LOCK_COMMAND`
+  /// chooses it (argv, no shell).
+  Future<void> _lock() async {
+    final argv = (Platform.environment['KLARA_LOCK_COMMAND'] ?? 'swaylock').split(' ').where((s) => s.isNotEmpty).toList();
+    if (argv.isEmpty) return;
+    try {
+      await Process.start(argv.first, argv.sublist(1), mode: ProcessStartMode.inheritStdio);
+    } on ProcessException catch (e) {
+      debugPrint('[Sora] cannot lock: $e');
     }
   }
 

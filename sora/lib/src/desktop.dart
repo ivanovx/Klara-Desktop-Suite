@@ -64,7 +64,48 @@ class _DesktopState extends State<Desktop> {
     if (shell is! WaylandShell) return null;
     final id = shell.clientIdOf(window.id);
     if (id == null) return null;
-    return ClientSurface(clientId: id, layout: shell.layout, live: live);
+    return ClientSurface(clientId: id, layout: shell.layout, live: live, picture: shell.pictures.of(id));
+  }
+
+  /// Last picture of a Wayland client, for Dock and Spaces thumbnails.
+  Widget? _windowPicture(ShellWindow window) {
+    final shell = widget.shell;
+    if (shell is! WaylandShell) return null;
+    final id = shell.clientIdOf(window.id);
+    return id == null ? null : ClientPicture(picture: shell.pictures.of(id));
+  }
+
+  /// The Pane's status items, plus what only the compositor can offer.
+  List<PaneStatusItem>? _statusItems() {
+    final shell = widget.shell;
+    if (shell is! WaylandShell) return null;
+    final layouts = shell.keyboardLayouts;
+    return [
+      if (layouts.length > 1)
+        PaneStatusItem(
+          id: 'keyboard',
+          builder: (c) => Text(
+            layouts[shell.activeKeyboardLayout].short.toUpperCase(),
+            style: KlaraTokens.text.copyWith(color: c, fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+          menu: [
+            for (var i = 0; i < layouts.length; i++)
+              MenuAction('keyboard_layout:$i', layouts[i].name, checked: i == shell.activeKeyboardLayout),
+          ],
+        ),
+      PaneStatusItem(
+        id: 'display',
+        builder: (c) => Text(
+          '${(shell.scale * 100).round()}%',
+          style: KlaraTokens.text.copyWith(color: c, fontSize: 12.5, fontWeight: FontWeight.w600),
+        ),
+        menu: [
+          for (final s in const [1.0, 1.25, 1.5, 1.75, 2.0])
+            MenuAction('display_scale:$s', '${(s * 100).round()}%', checked: s == shell.scale),
+        ],
+      ),
+      ...Pane.defaultStatusItems,
+    ];
   }
 
   static EdgeInsets _exposeInsets(bool missionControl) => EdgeInsets.fromLTRB(
@@ -125,7 +166,7 @@ class _DesktopState extends State<Desktop> {
                     child: AnimatedOpacity(
                       opacity: shell.exposeActive && shell.exposedAppId == null ? 1 : 0,
                       duration: KlaraTokens.medium,
-                      child: SpacesBar(shell: shell),
+                      child: SpacesBar(shell: shell, windowPicture: _windowPicture),
                     ),
                   ),
                 ),
@@ -172,6 +213,7 @@ class _DesktopState extends State<Desktop> {
                         // Over a fullscreen window the bar needs its own backdrop.
                         backdropBrightness: fullscreen ? Brightness.light : KlaraWallpaper.topBrightness,
                         solid: fullscreen,
+                        statusItems: _statusItems(),
                         onSystemAction: widget.onSystemAction,
                       ),
                     ),
@@ -192,6 +234,7 @@ class _DesktopState extends State<Desktop> {
                       child: Dock(
                         controller: shell,
                         onOpenFolder: _openFolder,
+                        windowPicture: _windowPicture,
                         onOpenTrash: () => finder.openPlace(Place.trash),
                         onShowAppInFinder: (_) => finder.openPlace(Place.applications),
                       ),

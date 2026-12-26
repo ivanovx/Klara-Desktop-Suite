@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Klara
+Comment=Klara desktop
+Comment[bg]=Работна среда Klara
+Exec=klara-session
+TryExec=klara
+Type=Application
+DesktopNames=Klara

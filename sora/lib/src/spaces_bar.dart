@@ -8,9 +8,12 @@ import 'wallpaper.dart';
 /// Space (click to switch, drop a window on it to move the window there,
 /// hover × to remove) and a + button to add one.
 class SpacesBar extends StatelessWidget {
-  const SpacesBar({super.key, required this.shell});
+  const SpacesBar({super.key, required this.shell, this.windowPicture});
 
   final ShellController shell;
+
+  /// Contents of a window for the miniatures; null: a blank window.
+  final Widget? Function(ShellWindow window)? windowPicture;
 
   static const thumbHeight = 92.0;
 
@@ -26,7 +29,7 @@ class SpacesBar extends StatelessWidget {
           for (var i = 0; i < shell.spaceCount; i++)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: _SpaceThumb(shell: shell, index: i, size: Size(w, thumbHeight)),
+              child: _SpaceThumb(shell: shell, index: i, size: Size(w, thumbHeight), windowPicture: windowPicture),
             ),
           const SizedBox(width: 6),
           _AddButton(onTap: shell.addSpace, enabled: shell.spaceCount < 16),
@@ -37,7 +40,9 @@ class SpacesBar extends StatelessWidget {
 }
 
 class _SpaceThumb extends StatefulWidget {
-  const _SpaceThumb({required this.shell, required this.index, required this.size});
+  const _SpaceThumb({required this.shell, required this.index, required this.size, this.windowPicture});
+
+  final Widget? Function(ShellWindow window)? windowPicture;
 
   final ShellController shell;
   final int index;
@@ -106,6 +111,7 @@ class _SpaceThumbState extends State<_SpaceThumb> {
                                   borderRadius: BorderRadius.circular(2),
                                   boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 3)],
                                 ),
+                                child: widget.windowPicture?.call(w),
                               ),
                             ),
                         ]),

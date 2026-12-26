@@ -49,12 +49,16 @@ class SimWindow extends StatelessWidget {
           children: [
             TrafficLights(focused: focused, shell: shell, window: window),
             const SizedBox(width: 18),
-            Text(
-              window.title,
-              style: KlaraTokens.text.copyWith(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: focused ? const Color(0xE0000000) : const Color(0x66000000),
+            Flexible(
+              child: Text(
+                window.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: KlaraTokens.text.copyWith(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: focused ? const Color(0xE0000000) : const Color(0x66000000),
+                ),
               ),
             ),
           ],

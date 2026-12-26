@@ -1,0 +1,13 @@
+#!/bin/sh
+# Starts a Klara session; run by the login screen (klara.desktop) or a TTY.
+export XDG_CURRENT_DESKTOP=Klara XDG_SESSION_DESKTOP=klara XDG_SESSION_TYPE=wayland
+export MOZ_ENABLE_WAYLAND=1 ELECTRON_OZONE_PLATFORM_HINT=auto
+
+# D-Bus services (portals, notifications) need to know the display.
+env_names="WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE"
+startup="dbus-update-activation-environment --systemd $env_names 2>/dev/null || dbus-update-activation-environment $env_names"
+
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-run-session >/dev/null; then
+	exec dbus-run-session klara -s "$startup" "$@"
+fi
+exec klara -s "$startup" "$@"

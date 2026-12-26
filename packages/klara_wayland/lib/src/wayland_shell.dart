@@ -2,14 +2,28 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:klara_core/klara_core.dart';
 
+import 'client_pictures.dart';
 import 'client_surface.dart';
 
 /// Height of the server-side chrome above a client's content: the 52 px
 /// title bar plus its 1 px divider (see Sora's `SimWindow`).
 const double kClientTitleBarHeight = 53;
+
+/// A keyboard layout offered by the compositor.
+@immutable
+class KeyboardLayout {
+  const KeyboardLayout(this.name, this.short);
+
+  /// e.g. `Bulgarian (traditional phonetic)`.
+  final String name;
+
+  /// Layout code, e.g. `bg`.
+  final String short;
+}
 
 /// [ShellController] backed by the Klara compositor.
 ///
@@ -19,7 +33,7 @@ const double kClientTitleBarHeight = 53;
 /// ([ClientLayout]), which size to use (`configure`), their state and which
 /// one has keyboard focus.
 ///
-/// Protocol: see `klara/src/shell.c` (channel `klara/shell`, JSON method codec).
+/// Protocol: see `klara/src/shell.hpp` (channel `klara/shell`, JSON method codec).
 class WaylandShell extends SimulatedShell {
   WaylandShell({
     required super.catalog,
@@ -27,7 +41,11 @@ class WaylandShell extends SimulatedShell {
     MethodChannel channel = const MethodChannel('klara/shell', JSONMethodCodec()),
   })  : _channel = channel,
         super(launchDelay: const Duration(milliseconds: 1500)) {
-    layout = ClientLayout(onLayout: _sendLayout, order: _stackRank);
+    layout = ClientLayout(
+      onLayout: _sendLayout,
+      order: _stackRank,
+      onWatch: (ids) => _invoke('watch', {'ids': ids}),
+    );
     _channel.setMethodCallHandler(_onCall);
     _hello();
   }
@@ -36,6 +54,9 @@ class WaylandShell extends SimulatedShell {
 
   /// Reports client rects to the compositor after each frame.
   late final ClientLayout layout;
+
+  /// Pictures of clients, for whenever they cannot be shown directly.
+  final ClientPictures pictures = ClientPictures();
 
   final Map<int, int> _clientToWindow = {};
   final Map<int, int> _windowToClient = {};
@@ -50,8 +71,88 @@ class WaylandShell extends SimulatedShell {
   final Map<String, Timer> _launchTimeouts = {};
   int? _sentFocus = -1;
 
+  /// Clients that just went away: their windows are still animating out.
+  final Map<int, int> _closing = {};
+  final Set<Timer> _timers = {};
+
   /// The compositor's client id behind a shell window, if it is a client.
-  int? clientIdOf(int windowId) => _windowToClient[windowId];
+  int? clientIdOf(int windowId) => _windowToClient[windowId] ?? _closing[windowId];
+
+  // ── keyboard layouts, attention, lock ────────────────────────────────────
+
+  List<KeyboardLayout> _layouts = const [];
+  int _activeLayout = 0;
+  final Set<String> _attention = {};
+  bool _locked = false;
+  double _scale = 1;
+
+  /// Installed keyboard layouts; Super+Space switches between them.
+  List<KeyboardLayout> get keyboardLayouts => _layouts;
+  int get activeKeyboardLayout => _activeLayout;
+  void setKeyboardLayout(int index) => _invoke('setLayout', {'index': index});
+
+  @override
+  Set<String> get attentionApps => Set.unmodifiable(_attention);
+
+  /// The session is covered by a locker.
+  bool get locked => _locked;
+
+  double get scale => _scale;
+  void setScale(double scale) {
+    _scale = scale;
+    _invoke('setScale', {'scale': scale});
+    notifyListeners();
+  }
+
+  /// Close all windows, then end the session. False when a window stayed
+  /// open (e.g. it asks to save changes).
+  Future<bool> logout() async => await _channel.invokeMethod<bool>('logout') ?? false;
+
+  void _after(Duration d, void Function() f) {
+    late final Timer t;
+    t = Timer(d, () {
+      _timers.remove(t);
+      f();
+    });
+    _timers.add(t);
+  }
+
+  void _requestAttention(String appId) {
+    if (appId == focusedAppId || !_attention.add(appId)) return;
+    notifyListeners();
+    // A few hops, not an endless dance.
+    _after(const Duration(seconds: 3), () {
+      if (_attention.remove(appId)) notifyListeners();
+    });
+  }
+
+  // ── work area ────────────────────────────────────────────────────────────
+
+  Rect _baseArea = Rect.zero;
+  EdgeInsets _reserved = EdgeInsets.zero;
+  (Rect, bool)? _sentArea;
+
+  /// [workArea] is what Pane and Dock leave; panels of other programs
+  /// (layer-shell) may take a further part of it.
+  @override
+  void setScreen(Size screen, Rect workArea) {
+    _baseArea = workArea;
+    super.setScreen(screen, _reserved.deflateRect(workArea));
+    _syncWorkArea();
+  }
+
+  void _syncWorkArea() {
+    final now = (_baseArea, fullscreenWindow != null);
+    if (_baseArea.isEmpty || now == _sentArea) return;
+    _sentArea = now;
+    _invoke('workArea', {
+      'x': _baseArea.left.round(),
+      'y': _baseArea.top.round(),
+      'w': _baseArea.width.round(),
+      'h': _baseArea.height.round(),
+      'fullscreen': now.$2,
+    });
+  }
 
   bool isClientWindow(int windowId) => _windowToClient.containsKey(windowId);
 
@@ -59,7 +160,8 @@ class WaylandShell extends SimulatedShell {
 
   Future<void> _hello() async {
     try {
-      await _channel.invokeMethod<Object?>('hello');
+      final screen = await _channel.invokeMethod<Object?>('hello');
+      if (screen is Map) _scale = (screen['scale'] as num?)?.toDouble() ?? 1;
       layout.invalidate();
     } on MissingPluginException {
       debugPrint('[WaylandShell] not running under Klara');
@@ -82,6 +184,23 @@ class WaylandShell extends SimulatedShell {
       case 'activate':
         final w = _windowToClientInverse(id);
         if (w != null) focusWindow(w);
+      case 'attention':
+        final app = windowById(_windowToClientInverse(id) ?? -1)?.appId;
+        if (app != null) _requestAttention(app);
+      case 'keyboard':
+        _layouts = [
+          for (final l in (a['layouts'] as List? ?? const []).cast<Map>())
+            KeyboardLayout(l['name'] as String? ?? '', l['short'] as String? ?? ''),
+        ];
+        _activeLayout = (a['active'] as num?)?.toInt() ?? 0;
+        notifyListeners();
+      case 'reserved':
+        double side(String k) => (a[k] as num?)?.toDouble() ?? 0;
+        _reserved = EdgeInsets.fromLTRB(side('left'), side('top'), side('right'), side('bottom'));
+        if (!_baseArea.isEmpty) setScreen(screenSize, _baseArea);
+      case 'locked':
+        _locked = a['locked'] == true;
+        notifyListeners();
       case 'requestMaximize':
         final w = _windowToClientInverse(id);
         if (w != null) toggleZoom(w);
@@ -151,6 +270,11 @@ class WaylandShell extends SimulatedShell {
     _sentState.remove(clientId);
     if (windowId == null) return;
     _windowToClient.remove(windowId);
+    _closing[windowId] = clientId;
+    _after(const Duration(seconds: 1), () {
+      _closing.remove(windowId);
+      pictures.forget(clientId);
+    });
     final appId = windowById(windowId)?.appId;
     super.closeWindow(windowId);
     // A client app without windows and without a process we track is gone.
@@ -204,6 +328,8 @@ class WaylandShell extends SimulatedShell {
 
   /// Push sizes, states and keyboard focus that follow from the model.
   void _syncCompositor() {
+    _attention.remove(focusedAppId);
+    _syncWorkArea();
     for (final w in windows) {
       final c = _windowToClient[w.id];
       if (c == null) continue;
@@ -248,7 +374,16 @@ class WaylandShell extends SimulatedShell {
 
   Future<void> _spawn(String appId, List<String> exec) async {
     try {
-      final p = await Process.start(exec.first, exec.sublist(1), mode: ProcessStartMode.inheritStdio);
+      // Lets the app prove to xdg-activation that the user started it.
+      final token = await _channel.invokeMethod<Object?>('activationToken').catchError((Object _) => null);
+      final p = await Process.start(
+        exec.first,
+        exec.sublist(1),
+        mode: ProcessStartMode.inheritStdio,
+        environment: {
+          if (token is String && token.isNotEmpty) ...{'XDG_ACTIVATION_TOKEN': token, 'DESKTOP_STARTUP_ID': token},
+        },
+      );
       _pidApp[p.pid] = appId;
       // Give up the bounce if no window shows up.
       _launchTimeouts[appId]?.cancel();
@@ -324,6 +459,10 @@ class WaylandShell extends SimulatedShell {
   @override
   void dispose() {
     layout.dispose();
+    pictures.dispose();
+    for (final t in _timers) {
+      t.cancel();
+    }
     for (final t in _launchTimeouts.values) {
       t.cancel();
     }
