@@ -23,13 +23,14 @@ import 'services/time.dart';
 
 /// The applets Klara comes with, and the services behind them.
 class KlaraApplets {
-  KlaraApplets({required this.keyboard, DBusClient? system, AudioService? audio, File? file}) : _bus = system ?? DBusClient.system(introspectable: false) {
+  KlaraApplets({required this.keyboard, this.scale, DBusClient? system, AudioService? audio, File? file}) : _bus = system ?? DBusClient.system(introspectable: false) {
     this.audio = audio ?? AudioService();
     host = AppletHost([battery, bluetooth, wifi, sound, brightness, input, appearance, controlCenter, clock], file: file);
   }
 
   final DBusClient _bus;
   final KeyboardService keyboard;
+  final DisplayScale? scale;
   late final AudioService audio;
   late final NetworkService _network = NetworkService(_bus);
   late final BluetoothService _bluetooth = BluetoothService(_bus);
@@ -40,7 +41,7 @@ class KlaraApplets {
   late final wifi = WifiApplet(_network);
   late final bluetooth = BluetoothApplet(_bluetooth);
   late final sound = SoundApplet(audio);
-  late final brightness = BrightnessApplet(_brightness);
+  late final brightness = BrightnessApplet(_brightness, scale: scale);
   late final battery = BatteryApplet(_power);
   late final input = KeyboardApplet(keyboard);
   late final clock = ClockApplet(_time);

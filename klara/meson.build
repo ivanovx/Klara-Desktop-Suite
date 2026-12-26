@@ -1,6 +1,7 @@
 # C only for what wayland-scanner writes.
 project('klara', 'c', 'cpp',
-  version: '0.1.0',
+  version: '0.2.0',
+  meson_version: '>=1.1',
   default_options: ['c_std=c11', 'cpp_std=c++20', 'warning_level=2', 'werror=false'],
 )
 
@@ -28,16 +29,32 @@ flutter_engine = declare_dependency(
 )
 
 wayland_scanner = find_program('wayland-scanner')
-xdg_shell_xml = wayland_protos.get_variable('pkgdatadir') / 'stable/xdg-shell/xdg-shell.xml'
+wp_dir = wayland_protos.get_variable('pkgdatadir')
 xdg_shell_server_h = custom_target('xdg-shell-protocol.h',
-  input: xdg_shell_xml, output: 'xdg-shell-protocol.h',
+  input: wp_dir / 'stable/xdg-shell/xdg-shell.xml', output: 'xdg-shell-protocol.h',
   command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
-xdg_shell_client_h = custom_target('xdg-shell-client-protocol.h',
-  input: xdg_shell_xml, output: 'xdg-shell-client-protocol.h',
-  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'])
-xdg_shell_c = custom_target('xdg-shell-protocol.c',
-  input: xdg_shell_xml, output: 'xdg-shell-protocol.c',
-  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
+# Protocol headers that those of wlroots include.
+server_protocols = [xdg_shell_server_h]
+foreach p : [
+  wp_dir / 'staging/cursor-shape/cursor-shape-v1.xml',
+  'protocols/wlr-layer-shell-unstable-v1.xml',
+  'protocols/wlr-output-power-management-unstable-v1.xml',
+]
+  server_protocols += custom_target(input: p, output: '@BASENAME@-protocol.h',
+    command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'])
+endforeach
+
+# X11 programs: needs a wlroots built with Xwayland and the xcb headers.
+xcb = [dependency('xcb', required: get_option('xwayland')),
+  dependency('xcb-icccm', required: get_option('xwayland')),
+  dependency('xcb-ewmh', required: get_option('xwayland'))]
+have_xwayland = (xcb[0].found() and xcb[1].found() and xcb[2].found()
+  and wlroots.get_variable('have_xwayland', default_value: 'false') == 'true')
+summary('Xwayland', have_xwayland, bool_yn: true)
+klara_args = ['-Wno-missing-field-initializers']
+if have_xwayland
+  klara_args += '-DKLARA_XWAYLAND'
+endif
 
 # Rendering between Flutter and the compositor (bridge/bridge.h).
 bridge = static_library('klara-bridge',
@@ -52,10 +69,11 @@ bridge_dep = declare_dependency(link_with: bridge, include_directories: include_
 
 executable('klara',
   'src/main.cc', 'src/server.cc', 'src/flutter.cc', 'src/shell.cc', 'src/content.cc', 'src/input.cc',
-  'src/clipboard.cc', 'src/json.cc', xdg_shell_server_h,
-  cpp_args: ['-Wno-missing-field-initializers'],
+  'src/clipboard.cc', 'src/json.cc', 'src/outputs.cc', 'src/protocols.cc', 'src/layers.cc', 'src/lock.cc',
+  'src/ime.cc', 'src/xwayland.cc', server_protocols,
+  cpp_args: klara_args,
   override_options: ['cpp_std=c++20'], # also in a build folder from before
-  dependencies: [wlroots, wayland_server, xkbcommon, pixman, libdrm, threads, bridge_dep, flutter_engine],
+  dependencies: [wlroots, wayland_server, xkbcommon, pixman, libdrm, threads, bridge_dep, flutter_engine] + (have_xwayland ? xcb : []),
   install: true,
 )
 
@@ -65,9 +83,36 @@ skal = executable('skal', '../skal/skal.cc',
   dependencies: [threads, cxx.find_library('util', required: false)], install: true)
 test('skal', find_program('../skal/test_skal.py'), args: [skal])
 
-# Small xdg-shell client used to test Klara (no toolkit needed).
+# Test programs: a client without a toolkit, and a stand-in for the user.
+client_code = {}
+foreach name, xml : {
+  'xdg-shell': wp_dir / 'stable/xdg-shell/xdg-shell.xml',
+  'xdg-activation-v1': wp_dir / 'staging/xdg-activation/xdg-activation-v1.xml',
+  'ext-session-lock-v1': wp_dir / 'staging/ext-session-lock/ext-session-lock-v1.xml',
+  'ext-idle-notify-v1': wp_dir / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
+  'text-input-unstable-v3': wp_dir / 'unstable/text-input/text-input-unstable-v3.xml',
+  'wlr-layer-shell-unstable-v1': files('protocols/wlr-layer-shell-unstable-v1.xml')[0],
+  'input-method-unstable-v2': files('protocols/input-method-unstable-v2.xml')[0],
+  'virtual-keyboard-unstable-v1': files('protocols/virtual-keyboard-unstable-v1.xml')[0],
+  'wlr-virtual-pointer-unstable-v1': files('protocols/wlr-virtual-pointer-unstable-v1.xml')[0],
+}
+  client_code += {name: [
+    custom_target(input: xml, output: name + '-client-protocol.h',
+      command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@']),
+    custom_target(input: xml, output: name + '-protocol.c',
+      command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@']),
+  ]}
+endforeach
+executable('klara-drive', 'tests/drive.cc',
+  client_code['input-method-unstable-v2'], client_code['virtual-keyboard-unstable-v1'],
+  client_code['wlr-virtual-pointer-unstable-v1'], client_code['text-input-unstable-v3'],
+  client_code['ext-session-lock-v1'], client_code['ext-idle-notify-v1'],
+  client_code['wlr-layer-shell-unstable-v1'], client_code['xdg-shell'],
+  cpp_args: ['-Wno-missing-field-initializers'], override_options: ['cpp_std=c++20'],
+  dependencies: [wayland_client, xkbcommon],
+)
 executable('klara-demo-client',
-  'tests/demo_client.cc', xdg_shell_client_h, xdg_shell_c,
+  'tests/demo_client.cc', client_code['xdg-shell'], client_code['xdg-activation-v1'], client_code['text-input-unstable-v3'],
   cpp_args: ['-Wno-missing-field-initializers'], override_options: ['cpp_std=c++20'],
   dependencies: [wayland_client, xkbcommon, threads],
 )

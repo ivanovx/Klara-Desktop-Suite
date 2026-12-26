@@ -48,7 +48,7 @@ for d in ttbusd appd sessiond; do
 done
 
 # Programs started by D-Bus or systemd have to find this screen too.
-run_klara -s 'command -v dbus-update-activation-environment >/dev/null && dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_ID '"$style_vars" "$@" &   # its own process: exec replaces the subshell
+run_klara -s 'command -v dbus-update-activation-environment >/dev/null && dbus-update-activation-environment --systemd WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_ID '"$style_vars" "$@" &   # its own process: exec replaces the subshell
 klara=$!
 pids+=("$klara")
 wait "$klara"

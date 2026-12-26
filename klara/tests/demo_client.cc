@@ -2,6 +2,10 @@
 // toolkit. Draws a gradient (hue changes per click), a crosshair at the
 // pointer, and puts typed text into its title. Resizes on configure.
 // Prints text copied elsewhere; with --copy TEXT it copies TEXT when focused.
+// Dragging from it offers the text "klara:<app id>"; dropping prints it. It has
+// a text-input-v3 field: text of an input method is typed. SIGUSR1 asks for
+// activation without input of the user (→ attention).
+#include <poll.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -9,6 +13,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +22,8 @@
 #include <thread>
 #include <vector>
 
+#include "text-input-unstable-v3-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 static wl_compositor *compositor;
@@ -31,7 +38,18 @@ static int width = 640, height = 400, pending_w, pending_h;
 static double px = -1, py = -1;
 static int clicks;
 static bool running = true, configured;
-static std::string typed;
+static std::string typed, app_id = "klara.demo";
+static zwp_text_input_manager_v3 *text_manager;
+static xdg_activation_v1 *activation;
+static volatile sig_atomic_t want_activation;
+static uint32_t press_serial;
+static double press_x, press_y;
+static bool pressed, dragging;
+
+// For events this client does not care about.
+template <class... A>
+static void ignore(A...) {}
+static void start_drag();
 
 static void buffer_release(void *, wl_buffer *b) {
 	wl_buffer_destroy(b);
@@ -118,13 +136,17 @@ static void p_enter(void *, wl_pointer *p, uint32_t s, wl_surface *sf, wl_fixed_
 	px = wl_fixed_to_double(x); py = wl_fixed_to_double(y); draw();
 }
 static void p_leave(void *, wl_pointer *p, uint32_t s, wl_surface *sf) {
-	px = py = -1; draw();
+	px = py = -1; pressed = false; draw();
 }
 static void p_motion(void *, wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
-	px = wl_fixed_to_double(x); py = wl_fixed_to_double(y); draw();
+	px = wl_fixed_to_double(x); py = wl_fixed_to_double(y);
+	if (pressed && !dragging && hypot(px - press_x, py - press_y) > 10) start_drag();
+	draw();
 }
 static void p_button(void *, wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st) {
-	if (st == WL_POINTER_BUTTON_STATE_PRESSED) { clicks++; draw(); printf("click %d\n", clicks); fflush(stdout); }
+	pressed = st == WL_POINTER_BUTTON_STATE_PRESSED;
+	dragging = false;
+	if (pressed) { press_serial = s; press_x = px; press_y = py; clicks++; draw(); printf("click %d\n", clicks); fflush(stdout); }
 }
 static void p_axis(void *, wl_pointer *p, uint32_t t, uint32_t a, wl_fixed_t v) { }
 static void p_frame(void *, wl_pointer *p) { }
@@ -142,15 +164,41 @@ static wl_data_device_manager *data_manager;
 static wl_data_device *data_device;
 static const char *copy_text;
 static bool own_selection;
+static wl_data_offer *incoming;
 
 static void offer_mime(void *, wl_data_offer *o, const char *m) { }
-static const wl_data_offer_listener offer_listener = {.offer = offer_mime};
+static const wl_data_offer_listener offer_listener = {.offer = offer_mime, .source_actions = ignore, .action = ignore};
 static void dd_offer(void *, wl_data_device *dd, wl_data_offer *o) {
 	wl_data_offer_add_listener(o, &offer_listener, nullptr);
 }
 static void dd_enter(void *, wl_data_device *dd, uint32_t s, wl_surface *sf, wl_fixed_t x, wl_fixed_t y, wl_data_offer *o) {
+	incoming = o;
+	if (!o) return;
+	wl_data_offer_accept(o, s, "text/plain");
+	wl_data_offer_set_actions(o, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
 }
-static void dd_leave(void *, wl_data_device *dd) { }
+static void dd_leave(void *, wl_data_device *dd) {
+	if (incoming) wl_data_offer_destroy(incoming);
+	incoming = nullptr;
+}
+static void dd_drop(void *, wl_data_device *dd) {
+	int fds[2];
+	if (!incoming || pipe(fds) < 0) return;
+	wl_data_offer_receive(incoming, "text/plain", fds[1]);
+	close(fds[1]);
+	wl_display_flush(dpy);
+	// The source may be this very client: leave the reading to a child.
+	if (fork() == 0) {
+		char buf[128];
+		const ssize_t n = read(fds[0], buf, sizeof(buf));
+		printf("dropped %.*s\n", int(n > 0 ? n : 0), buf); fflush(stdout);
+		_exit(0);
+	}
+	close(fds[0]);
+	wl_data_offer_finish(incoming);
+	wl_data_offer_destroy(incoming);
+	incoming = nullptr;
+}
 static void dd_motion(void *, wl_data_device *dd, uint32_t t, wl_fixed_t x, wl_fixed_t y) { }
 static void dd_selection(void *, wl_data_device *dd, wl_data_offer *o) {
 	int fds[2];
@@ -167,7 +215,7 @@ static void dd_selection(void *, wl_data_device *dd, wl_data_offer *o) {
 	wl_data_offer_destroy(o);
 }
 static const wl_data_device_listener device_listener = {
-	.data_offer = dd_offer, .enter = dd_enter, .leave = dd_leave, .motion = dd_motion, .drop = dd_leave, .selection = dd_selection,
+	.data_offer = dd_offer, .enter = dd_enter, .leave = dd_leave, .motion = dd_motion, .drop = dd_drop, .selection = dd_selection,
 };
 static void ds_target(void *, wl_data_source *s, const char *m) { }
 static void ds_send(void *, wl_data_source *s, const char *m, int32_t fd) {
@@ -175,7 +223,30 @@ static void ds_send(void *, wl_data_source *s, const char *m, int32_t fd) {
 	close(fd);
 }
 static void ds_cancelled(void *, wl_data_source *s) { wl_data_source_destroy(s); own_selection = false; }
-static const wl_data_source_listener source_listener = {.target = ds_target, .send = ds_send, .cancelled = ds_cancelled};
+static const wl_data_source_listener source_listener = {.target = ds_target, .send = ds_send, .cancelled = ds_cancelled, .dnd_drop_performed = ignore, .dnd_finished = ignore, .action = ignore};
+
+static void start_drag() {
+	if (!data_device) return;
+	dragging = true;
+	wl_data_source *source = wl_data_device_manager_create_data_source(data_manager);
+	static const wl_data_source_listener listener = {
+		.target = ds_target,
+		.send = [](void *, wl_data_source *, const char *, int32_t fd) {
+			const std::string text = "klara:" + app_id;
+			if (write(fd, text.data(), text.size()) < 0) perror("write");
+			close(fd);
+		},
+		.cancelled = [](void *, wl_data_source *s) { printf("drag cancelled\n"); fflush(stdout); wl_data_source_destroy(s); },
+		.dnd_drop_performed = ignore,
+		.dnd_finished = [](void *, wl_data_source *s) { printf("drag finished\n"); fflush(stdout); wl_data_source_destroy(s); },
+		.action = ignore,
+	};
+	wl_data_source_add_listener(source, &listener, nullptr);
+	wl_data_source_offer(source, "text/plain");
+	wl_data_source_set_actions(source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+	wl_data_device_start_drag(data_device, source, surface, nullptr, press_serial);
+	printf("drag started\n"); fflush(stdout);
+}
 
 static void copy(uint32_t serial) {
 	if (!copy_text || own_selection || !data_device) return;
@@ -223,6 +294,39 @@ static const wl_keyboard_listener keyboard_listener = {
 	.keymap = k_keymap, .enter = k_enter, .leave = k_leave, .key = k_key, .modifiers = k_mods, .repeat_info = k_repeat,
 };
 
+// input method
+static const zwp_text_input_v3_listener text_listener = {
+	.enter = [](void *, zwp_text_input_v3 *t, wl_surface *) {
+		zwp_text_input_v3_enable(t);
+		zwp_text_input_v3_set_cursor_rectangle(t, 10, 10, 2, 16);
+		zwp_text_input_v3_commit(t);
+	},
+	.leave = [](void *, zwp_text_input_v3 *t, wl_surface *) {
+		zwp_text_input_v3_disable(t);
+		zwp_text_input_v3_commit(t);
+	},
+	.preedit_string = ignore,
+	.commit_string = [](void *, zwp_text_input_v3 *, const char *text) {
+		if (!text) return;
+		printf("input method: %s\n", text); fflush(stdout);
+		typed += text;
+		update_title();
+		draw();
+	},
+	.delete_surrounding_text = ignore,
+	.done = ignore,
+};
+
+static void request_activation() {
+	static const xdg_activation_token_v1_listener listener = {.done = [](void *, xdg_activation_token_v1 *t, const char *name) {
+		xdg_activation_v1_activate(activation, name, surface);
+		xdg_activation_token_v1_destroy(t);
+	}};
+	xdg_activation_token_v1 *token = xdg_activation_v1_get_activation_token(activation);
+	xdg_activation_token_v1_add_listener(token, &listener, nullptr);
+	xdg_activation_token_v1_commit(token);
+}
+
 static void seat_caps(void *, wl_seat *s, uint32_t caps) {
 	static bool have_p, have_k;
 	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !have_p) { wl_pointer_add_listener(wl_seat_get_pointer(s), &pointer_listener, nullptr); have_p = true; }
@@ -234,7 +338,9 @@ static const wl_seat_listener seat_listener = {.capabilities = seat_caps, .name 
 static void reg_global(void *, wl_registry *r, uint32_t name, const char *iface, uint32_t v) {
 	if (!strcmp(iface, wl_compositor_interface.name)) compositor = static_cast<wl_compositor *>(wl_registry_bind(r, name, &wl_compositor_interface, 4));
 	else if (!strcmp(iface, wl_shm_interface.name)) shm = static_cast<wl_shm *>(wl_registry_bind(r, name, &wl_shm_interface, 1));
-	else if (!strcmp(iface, wl_data_device_manager_interface.name)) data_manager = static_cast<wl_data_device_manager *>(wl_registry_bind(r, name, &wl_data_device_manager_interface, 1));
+	else if (!strcmp(iface, wl_data_device_manager_interface.name)) data_manager = static_cast<wl_data_device_manager *>(wl_registry_bind(r, name, &wl_data_device_manager_interface, 3));
+	else if (!strcmp(iface, zwp_text_input_manager_v3_interface.name)) text_manager = static_cast<zwp_text_input_manager_v3 *>(wl_registry_bind(r, name, &zwp_text_input_manager_v3_interface, 1));
+	else if (!strcmp(iface, xdg_activation_v1_interface.name)) activation = static_cast<xdg_activation_v1 *>(wl_registry_bind(r, name, &xdg_activation_v1_interface, 1));
 	else if (!strcmp(iface, xdg_wm_base_interface.name)) {
 		wm_base = static_cast<xdg_wm_base *>(wl_registry_bind(r, name, &xdg_wm_base_interface, v < 3 ? v : 3));
 		xdg_wm_base_add_listener(wm_base, &wm_listener, nullptr);
@@ -263,14 +369,27 @@ int main(int argc, char **argv) {
 		data_device = wl_data_device_manager_get_data_device(data_manager, seat);
 		wl_data_device_add_listener(data_device, &device_listener, nullptr);
 	}
+	if (text_manager && seat) zwp_text_input_v3_add_listener(zwp_text_input_manager_v3_get_text_input(text_manager, seat), &text_listener, nullptr);
+	struct sigaction action = {};
+	action.sa_handler = [](int) { want_activation = 1; };
+	sigaction(SIGUSR1, &action, nullptr);
+	signal(SIGCHLD, SIG_IGN);
+	if (argc > 1) app_id = argv[1];
 	surface = wl_compositor_create_surface(compositor);
 	xdg_surface *xs = xdg_wm_base_get_xdg_surface(wm_base, surface);
 	xdg_surface_add_listener(xs, &surface_listener, nullptr);
 	toplevel = xdg_surface_get_toplevel(xs);
 	xdg_toplevel_add_listener(toplevel, &top_listener, nullptr);
-	xdg_toplevel_set_app_id(toplevel, argc > 1 ? argv[1] : "klara.demo");
+	xdg_toplevel_set_app_id(toplevel, app_id.c_str());
 	update_title();
 	wl_surface_commit(surface);
-	while (running && wl_display_dispatch(dpy) != -1) {}
+	while (running) {
+		if (wl_display_dispatch_pending(dpy) < 0 || wl_display_flush(dpy) < 0) break;
+		pollfd p = {.fd = wl_display_get_fd(dpy), .events = POLLIN, .revents = 0};
+		const int n = poll(&p, 1, 200);
+		if (want_activation && activation) request_activation();
+		want_activation = 0;
+		if (n > 0 && wl_display_dispatch(dpy) < 0) break;
+	}
 	return 0;
 }

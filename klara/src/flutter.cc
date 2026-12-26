@@ -246,13 +246,15 @@ void Flutter::on_message(const FlutterPlatformMessage &m) {
 
 void Flutter::send_pointer(FlutterPointerPhase phase, double x, double y, int64_t buttons, double scroll_x, double scroll_y) {
 	if (!engine_) return;
-	const double scale = server_.scale;
+	// Logical → physical px. Not the scale itself: the size is rounded.
+	const double kx = server_.width ? double(server_.px_width) / server_.width : 1;
+	const double ky = server_.height ? double(server_.px_height) / server_.height : 1;
 	FlutterPointerEvent e = {
 		.struct_size = sizeof(e),
 		.phase = kAdd,
 		.timestamp = size_t(FlutterEngineGetCurrentTime() / 1000),
-		.x = x * scale,
-		.y = y * scale,
+		.x = x * kx,
+		.y = y * ky,
 		.device_kind = kFlutterPointerDeviceKindMouse,
 	};
 	if (!pointer_added_) FlutterEngineSendPointerEvent(engine_, &e, 1);
@@ -261,8 +263,8 @@ void Flutter::send_pointer(FlutterPointerPhase phase, double x, double y, int64_
 	e.buttons = buttons;
 	if (scroll_x != 0 || scroll_y != 0) {
 		e.signal_kind = kFlutterPointerSignalKindScroll;
-		e.scroll_delta_x = scroll_x * scale;
-		e.scroll_delta_y = scroll_y * scale;
+		e.scroll_delta_x = scroll_x * kx;
+		e.scroll_delta_y = scroll_y * ky;
 	}
 	FlutterEngineSendPointerEvent(engine_, &e, 1);
 }
@@ -312,8 +314,8 @@ void Flutter::send_metrics() {
 	if (!engine_) return;
 	const FlutterWindowMetricsEvent e = {
 		.struct_size = sizeof(e),
-		.width = size_t(server_.width * server_.scale),
-		.height = size_t(server_.height * server_.scale),
+		.width = size_t(server_.px_width),
+		.height = size_t(server_.px_height),
 		.pixel_ratio = server_.scale,
 	};
 	FlutterEngineSendWindowMetricsEvent(engine_, &e);

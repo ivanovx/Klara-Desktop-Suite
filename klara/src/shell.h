@@ -1,4 +1,5 @@
-// xdg-shell windows and the "klara/shell" channel to Sora.
+// Windows (xdg-shell ones, and those of X11 from xwayland.cc) and the
+// "klara/shell" channel to Sora.
 //
 // Compositor → Sora (method calls):
 //   map       {id, appId, title, width, height, pid, cgroup, parent, ownTitle,
@@ -14,6 +15,8 @@
 //   requestMove {id} / requestResize {id, x, y}   the client's own title bar or
 //              edge was dragged; x, y are -1, 0 or 1. From here on the pointer
 //              is Sora's, button held, until it is released.
+//   attention {id}                         wants focus, but without user input
+//   reserved  {left, top, right, bottom}   taken by panels of other programs
 //   idle      {}                           no input for the time Sora asked for
 //   keyboardGroup {group}                  a key switched to another layout
 // Sora → compositor:
@@ -35,12 +38,16 @@
 //   idle      {seconds}                    when to send idle (0 = never)
 //   keyboard  {layouts, variants, options, rate, delay} → {ok, group}
 //   keyboardGroup {group}                  which of the layouts
+//   workArea  {x, y, w, h, fullscreen}     area between Pane and Dock
+//   setScale  {scale}                      physical px per logical one
+//   activationToken                        → token for a program Sora starts
 //   quit                                   stop the compositor
 #pragma once
 
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -56,63 +63,68 @@ class Shell;
 // A window of a client.
 class Toplevel {
  public:
-	Toplevel(Shell &shell, uint32_t id, wlr_xdg_toplevel *xdg);
-	~Toplevel();
+	struct Limits { // 0 = none
+		int min_width = 0, min_height = 0, max_width = 0, max_height = 0;
+		bool operator==(const Limits &) const = default;
+	};
 
-	bool draws_own_title() const;
+	Toplevel(Shell &shell, uint32_t id, wlr_surface *surface, wlr_scene_tree *tree);
+	virtual ~Toplevel();
+	Toplevel(const Toplevel &) = delete;
+	Toplevel &operator=(const Toplevel &) = delete;
+
+	// The window proper in surface coordinates, without a shadow around it.
+	virtual wlr_box geometry() const = 0;
+	virtual std::string app_id() const = 0;
+	virtual std::string title() const = 0;
+	virtual pid_t pid() const = 0;
+	virtual bool draws_own_title() const = 0;
+	virtual uint32_t parent_id() const = 0;
+	virtual Limits limits() const = 0;
+	virtual void set_size(int width, int height) = 0;
+	virtual void set_activated(bool on) = 0;
+	virtual void set_maximized(bool on) = 0;
+	virtual void set_fullscreen(bool on) = 0;
+	virtual void close() = 0;
+	virtual void moved() {} // x and y are new
+
+	// What the client did.
+	void map();
+	void unmap();
+	void committed();
+	void title_changed();
 	void update_frame(); // who draws the title bar may have changed
+	void hand_over_move();
+	void hand_over_resize(uint32_t edges);
+	void ask(std::string_view method, bool on) const;
+	void tell(std::string_view method) const;
+
 	void send_map();
 	bool drawn_at(double x, double y) const;
 
 	Shell &shell;
 	Server &server;
 	const uint32_t id;
-	wlr_xdg_toplevel *const xdg;
 	wlr_surface *const surface;
-	wlr_scene_tree *const tree;       // in clients_tree
+	wlr_scene_tree *const tree;       // in clients_tree; goes away with the surface
 	wlr_scene_tree *const popup_tree; // in popups_tree, follows tree
 	bool mapped = false;
 	bool placed = false;  // Sora reported a rect for it in the last layout
 	int x = 0, y = 0;     // where Sora put it
 	Picture picture;
 
- private:
-	friend class Shell;
-	struct Limits { // 0 = none
-		int min_width = 0, min_height = 0, max_width = 0, max_height = 0;
-		bool operator==(const Limits &) const = default;
-	};
-
-	void on_map();
-	void on_unmap();
-	void on_commit();
-	void on_destroy();
-	void on_title();
-	void on_request_move();
-	void on_request_resize(wlr_xdg_toplevel_resize_event *event);
-	void on_request_maximize();
-	void on_request_fullscreen();
-	void on_request_minimize();
-	void on_decoration_mode();
-	void on_decoration_destroy();
-
-	void decorated(wlr_xdg_toplevel_decoration_v1 *decoration);
-	void answer_decoration();
-	bool read_limits(); // whether they changed
-	uint32_t parent_id() const;
-	void tell(std::string_view method) const;
-
+ protected:
 	int width_ = 0, height_ = 0; // last committed size
 	bool own_title_ = false;     // the client draws its title bar itself
+
+ private:
+	friend class Shell;
+
 	Limits limits_;
 	uint32_t hide_at_ = 0; // no longer placed: hidden when this frame is shown
 	// Sora draws the window itself, over ours. Pointer input in these boxes
 	// (screen coordinates) is still the client's.
 	std::vector<wlr_box> open_;
-	wlr_xdg_toplevel_decoration_v1 *decoration_ = nullptr; // null if it never asked
-
-	Listener map_, unmap_, commit_, destroy_, request_move_, request_resize_, request_maximize_,
-		request_fullscreen_, request_minimize_, set_title_, set_app_id_, decoration_mode_, decoration_destroy_;
 };
 
 class Shell {
@@ -135,8 +147,18 @@ class Shell {
 	void set_locked(bool locked);
 	void frame_shown(); // a new frame of Sora is on screen
 
+	Server &server() const { return server_; }
+	uint32_t next_id() { return ++next_id_; }
+	void add(std::unique_ptr<Toplevel> t) { toplevels_.push_back(std::move(t)); }
+	void remove(const Toplevel *t);
+	// A menu of a client, in the tree of what it belongs to.
+	void add_popup(wlr_xdg_popup *popup, wlr_scene_tree *parent);
+	// The surface that a subsurface or a menu (of a menu …) belongs to.
+	static wlr_surface *root_of(wlr_surface *surface);
+
  private:
 	friend class Toplevel;
+	class XdgToplevel;
 	class Popup;
 	class KdeDecoration;
 	struct Ghost;

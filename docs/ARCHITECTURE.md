@@ -306,12 +306,35 @@ wlroots и Wayland сървърът позволяват достъп само �
   отиват при Sora. Ctrl+Alt+Backspace спира Klara. Клавишите стигат до Flutter
   като GTK-съвместими `flutter/keyevent` съобщения.
 
+**Чужди програми и протоколи.**
+
+- *X11* (`xwayland.cc`): Xwayland се пуска със Klara. Прозорецът на X11
+  програма е `Toplevel` като всеки друг; менютата ѝ са в слоя с popups.
+  `KLARA_NO_XWAYLAND=1` го спира.
+- *Панели и известия* (`layers.cc`, wlr-layer-shell): слоевете „top“ и
+  „overlay“ са над Sora. Заетото от тях място стига до Sora с `reserved`.
+  „background“ и „bottom“ се отказват, защото тапетът е на Sora.
+- *Друг заключен екран* (`lock.cc`, ext-session-lock): swaylock и подобни
+  работят редом със заключването на Sora.
+- *Методи за въвеждане* (`ime.cc`): fcitx5 и ibus през text-input-v3 и
+  input-method-v2.
+- *Останалите* (`protocols.cc`): влачене между програми, primary selection,
+  xdg-activation (иконата в Dock подскача, ако програмата не докаже, че я е
+  извикал човек), idle-notify, screencopy, gamma, дробен мащаб и др. Програми
+  в security context (Flatpak) не виждат тези, които записват екрана или пишат
+  вместо човека.
+- *Екрани* (`outputs.cc`): първият показва Sora, останалите го повтарят.
+  Мащабът се сменя на живо от аплета Display.
+
+`klara-drive` (`klara/tests/drive.cc`) играе потребител, панел, заключващ екран
+или метод за въвеждане при проба.
+
 **Протокол `klara/shell`** (JSON method codec, вижте `klara/src/shell.cc`):
 
 | Посока | Методи |
 |---|---|
-| Klara → Sora | `map {id, appId, title, width, height, pid, parent, ownTitle, minWidth…maxHeight}`, `frame {id, ownTitle}`, `limits`, `unmap`, `title`, `geometry` (клиентът сам смени размера), `activate` (клик в клиент), `requestMaximize/Fullscreen {id, on}`, `requestMinimize`, `requestMove`, `requestResize {id,x,y}`, `keyboardGroup {group}` (клавиш смени езика) |
-| Sora → Klara | `hello` → размер на екрана, `layout {serial, windows:[{id,x,y,w,h,open}], draw:[{id,slow,hold}]}` (`windows` отдолу нагоре, клиент извън списъка се скрива; `draw` са клиентите, чиято картина трябва на Sora), `configure {id,width,height}`, `state {id,maximized,fullscreen}`, `focus {id|null}`, `close`, `quit`, `keyboard {layouts,variants,options,rate,delay}` → `{ok,group}`, `keyboardGroup {group}` |
+| Klara → Sora | `map {id, appId, title, width, height, pid, parent, ownTitle, minWidth…maxHeight}`, `frame {id, ownTitle}`, `limits`, `unmap`, `title`, `geometry` (клиентът сам смени размера), `activate` (клик в клиент), `attention`, `reserved {left,top,right,bottom}`, `requestMaximize/Fullscreen {id, on}`, `requestMinimize`, `requestMove`, `requestResize {id,x,y}`, `keyboardGroup {group}` (клавиш смени езика) |
+| Sora → Klara | `hello` → размер на екрана, `layout {serial, windows:[{id,x,y,w,h,open}], draw:[{id,slow,hold}]}` (`windows` отдолу нагоре, клиент извън списъка се скрива; `draw` са клиентите, чиято картина трябва на Sora), `configure {id,width,height}`, `state {id,maximized,fullscreen}`, `focus {id|null}`, `close`, `quit`, `keyboard {layouts,variants,options,rate,delay}` → `{ok,group}`, `keyboardGroup {group}`, `workArea {x,y,w,h,fullscreen}`, `setScale {scale}`, `activationToken` → знак за нова програма |
 
 **WaylandShell** наследява `SimulatedShell`: Finder и приложенията без
 `AppEntry.exec` работят както преди. Клиентът става `ShellWindow` с

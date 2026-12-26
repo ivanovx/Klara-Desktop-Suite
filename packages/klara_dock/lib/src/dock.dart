@@ -26,6 +26,7 @@ class _Item {
     this.folder,
     this.running = false,
     this.launching = false,
+    this.attention = false,
     this.pinned = false,
   });
 
@@ -36,6 +37,7 @@ class _Item {
   final DockFolder? folder;
   final bool running;
   final bool launching;
+  final bool attention;
   final bool pinned;
 
   String get label => switch (kind) {
@@ -135,6 +137,7 @@ class _DockState extends State<Dock> with SingleTickerProviderStateMixin {
           pinned: pinned,
           running: running[app.id] == AppRunState.running,
           launching: running[app.id] == AppRunState.launching,
+          attention: c.attentionApps.contains(app.id),
         );
 
     for (final id in c.pinnedAppIds) {
@@ -612,7 +615,7 @@ class _DockTile extends StatelessWidget {
       onPanUpdate: onDragUpdate == null ? null : (d) => onDragUpdate!(d.globalPosition),
       onPanEnd: onDragEnd == null ? null : (_) => onDragEnd!(),
       onPanCancel: onDragEnd,
-      child: DockBounce(bouncing: item.launching, height: bounceHeight, child: icon),
+      child: DockBounce(bouncing: item.launching || item.attention, height: bounceHeight, child: icon),
     );
   }
 }

@@ -3,6 +3,7 @@
 #include <drm_fourcc.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "flutter.h"
@@ -66,14 +67,14 @@ void Picture::drop_buffers() {
 }
 
 int Picture::surface_scale() const {
-	return std::max(toplevel_.surface->current.scale, 1);
+	// Also sharp for clients that scale by fractions.
+	return std::max(toplevel_.surface->current.scale, int(std::ceil(server_.scale)));
 }
 
 // The window as it is now, in newest_. False if there is nothing.
 bool Picture::render() {
 	const int scale = surface_scale();
-	wlr_box geo;
-	wlr_xdg_surface_get_geometry(toplevel_.xdg->base, &geo);
+	const wlr_box geo = toplevel_.geometry();
 	const int64_t w = int64_t(geo.width) * scale, h = int64_t(geo.height) * scale;
 	if (w <= 0 || h <= 0 || w > MAX_SIDE || h > MAX_SIDE) return false;
 	newest_ = free_buffer(int(w), int(h));
@@ -198,7 +199,7 @@ void Picture::shown() {
 
 void Picture::changed() {
 	dirty_ = wanted_;
-	if (!wanted_ || !toplevel_.mapped || in_flight_ || server_.locked) return;
+	if (!wanted_ || !toplevel_.mapped || in_flight_ || server_.covered()) return;
 	if (slow_) {
 		const int64_t wait = taken_ms_ + SLOW_MS - now_ms();
 		if (wait > 0) return content_.wake_in(wait);
@@ -238,7 +239,7 @@ void Picture::mapped() {
 wlr_buffer *Picture::unmapped() {
 	wlr_buffer *last = nullptr;
 	// While locked there is none to see.
-	if (!server_.locked && server_.flutter->running() && (toplevel_.placed || wanted_)) {
+	if (!server_.covered() && server_.flutter->running() && (toplevel_.placed || wanted_)) {
 		take(When::Now); // before "unmap"
 		last = newest_;
 		for (wlr_buffer *&b : buffers_) {

@@ -18,6 +18,7 @@ if [ "${1:-}" = --uninstall ]; then
 	for p in "${programs[@]}"; do rm -f "$D$bin/$p"; done
 	rm -rf "$D$share" "$D$lib"
 	rm -f "$D$PREFIX/share/themes/Klara"
+	rm -f "$D/usr/share/xdg-desktop-portal/klara-portals.conf"
 	rm -f "$D/usr/share/wayland-sessions/klara.desktop" "$D/etc/pam.d/klara" "$D/etc/greetd/klara.toml"
 	echo "Klara is removed. People's files and settings stay."
 	exit 0
@@ -35,7 +36,7 @@ if [ -z "$D" ] && [ "$(id -u)" != 0 ]; then
 	exit 1
 fi
 
-install -d "$D$bin" "$D$share" "$D$lib" "$D/usr/share/wayland-sessions" "$D/etc/pam.d" "$D/etc/greetd"
+install -d "$D$bin" "$D$share" "$D$lib" "$D/usr/share/wayland-sessions" "$D/usr/share/xdg-desktop-portal" "$D/etc/pam.d" "$D/etc/greetd"
 # install(1) unlinks first, so a running Klara keeps its old files.
 install -m755 "$root/klara/build/klara" "$root/klara/build/skal" "$root/session/klara-session" "$root/session/klara-greeter" \
 	"$root"/Pod/bin/{ttbusd,appd,sessiond,podctl} "$D$bin/"
@@ -65,6 +66,8 @@ greeter=_greetd
 getent passwd _greetd >/dev/null || ! getent passwd greeter >/dev/null || greeter=greeter
 fill() { sed -e "s|@BIN@|$bin|g" -e "s|@GREETER@|$greeter|g" "$1" >"$2"; chmod 644 "$2"; }
 fill "$root/session/klara.desktop.in" "$D/usr/share/wayland-sessions/klara.desktop"
+# Which portals serve Klara: screenshots and screen sharing need the wlr one.
+install -m644 "$root/session/klara-portals.conf" "$D/usr/share/xdg-desktop-portal/"
 fill "$root/session/greetd.toml.in" "$D/etc/greetd/klara.toml"
 if [ -e "$D/etc/pam.d/klara" ]; then
 	echo "kept $D/etc/pam.d/klara"

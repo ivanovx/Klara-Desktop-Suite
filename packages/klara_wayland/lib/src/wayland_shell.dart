@@ -107,6 +107,12 @@ class WaylandShell extends SimulatedShell {
   final Map<String, Timer> _launchTimeouts = {};
   int? _sentFocus = -1;
 
+  final Map<String, Timer> _attention = {};
+  double _scale = 1;
+  Rect _baseArea = Rect.zero;
+  EdgeInsets _reserved = EdgeInsets.zero;
+  (Rect, bool)? _sentArea;
+
   /// The compositor's client id behind a shell window, if it is a client.
   int? clientIdOf(int windowId) => _windowToClient[windowId];
 
@@ -143,11 +149,57 @@ class WaylandShell extends SimulatedShell {
 
   void endClientDrag(int clientId) => _clients[clientId]?.drag = null;
 
+  // ── attention, scale, panels of other programs ───────────────────────────
+
+  @override
+  Set<String> get attentionApps => _attention.keys.toSet();
+
+  void _requestAttention(String appId) {
+    if (appId == focusedAppId || _attention.containsKey(appId)) return;
+    // A few hops, not an endless dance.
+    _attention[appId] = Timer(const Duration(seconds: 3), () {
+      _attention.remove(appId);
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  /// Physical pixels per logical one.
+  double get scale => _scale;
+  void setScale(double scale) {
+    _scale = scale;
+    _invoke('setScale', {'scale': scale});
+    notifyListeners();
+  }
+
+  /// [workArea] is what Pane and Dock leave; panels of other programs
+  /// (layer-shell) may take a further part of it.
+  @override
+  void setScreen(Size screen, Rect workArea) {
+    _baseArea = workArea;
+    super.setScreen(screen, _reserved.deflateRect(workArea));
+    _syncWorkArea();
+  }
+
+  void _syncWorkArea() {
+    final now = (_baseArea, fullscreenWindow != null);
+    if (_baseArea.isEmpty || now == _sentArea) return;
+    _sentArea = now;
+    _invoke('workArea', {
+      'x': _baseArea.left.round(),
+      'y': _baseArea.top.round(),
+      'w': _baseArea.width.round(),
+      'h': _baseArea.height.round(),
+      'fullscreen': now.$2,
+    });
+  }
+
   // ── compositor → shell ───────────────────────────────────────────────────
 
   Future<void> _hello() async {
     try {
-      await _channel.invokeMethod<Object?>('hello');
+      final screen = await _channel.invokeMethod<Object?>('hello');
+      if (screen is Map) _scale = (screen['scale'] as num?)?.toDouble() ?? _scale;
       layout.invalidate();
     } on MissingPluginException {
       debugPrint('[WaylandShell] not running under Klara');
@@ -198,6 +250,13 @@ class WaylandShell extends SimulatedShell {
       case 'activate':
         final w = _windowToClientInverse(id);
         if (w != null) focusWindow(w);
+      case 'attention':
+        final app = windowById(_windowToClientInverse(id) ?? -1)?.appId;
+        if (app != null) _requestAttention(app);
+      case 'reserved':
+        double side(String k) => (a[k] as num?)?.toDouble() ?? 0;
+        _reserved = EdgeInsets.fromLTRB(side('left'), side('top'), side('right'), side('bottom'));
+        if (!_baseArea.isEmpty) setScreen(screenSize, _baseArea);
       case 'requestMaximize':
         final w = windowById(_windowToClientInverse(id) ?? -1);
         if (w != null && a['on'] != w.zoomed) toggleZoom(w.id);
@@ -382,6 +441,8 @@ class WaylandShell extends SimulatedShell {
 
   /// Push sizes, states and keyboard focus that follow from the model.
   void _syncCompositor() {
+    _attention.remove(focusedAppId)?.cancel();
+    _syncWorkArea();
     for (final w in windows) {
       final c = _windowToClient[w.id];
       if (c == null) continue;
@@ -507,7 +568,16 @@ class WaylandShell extends SimulatedShell {
 
   Future<void> _spawn(String appId, List<String> exec) async {
     try {
-      final p = await Process.start(exec.first, exec.sublist(1), mode: ProcessStartMode.inheritStdio);
+      // Lets the program prove to xdg-activation that the user started it.
+      final token = await _channel.invokeMethod<Object?>('activationToken').catchError((Object _) => null);
+      final p = await Process.start(
+        exec.first,
+        exec.sublist(1),
+        mode: ProcessStartMode.inheritStdio,
+        environment: {
+          if (token is String && token.isNotEmpty) ...{'XDG_ACTIVATION_TOKEN': token, 'DESKTOP_STARTUP_ID': token},
+        },
+      );
       _pidApp[p.pid] = appId;
       _armLaunchTimeout(appId);
       unawaited(p.exitCode.then((code) {
@@ -606,6 +676,9 @@ class WaylandShell extends SimulatedShell {
     _podEvents?.cancel();
     for (final t in _quitting.values) {
       t?.cancel();
+    }
+    for (final t in _attention.values) {
+      t.cancel();
     }
     layout.dispose();
     pictures.dispose();

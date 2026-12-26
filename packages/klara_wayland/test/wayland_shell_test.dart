@@ -215,4 +215,34 @@ void main() {
     shell.dispose();
     messenger.setMockMethodCallHandler(channel, null);
   });
+
+  test('room reserved by panels shrinks the work area once', () async {
+    const base = Rect.fromLTRB(0, 30, 1440, 800);
+    shell.setScreen(const Size(1440, 900), base);
+    expect(calls('workArea').single.arguments, {'x': 0, 'y': 30, 'w': 1440, 'h': 770, 'fullscreen': false});
+    await fromCompositor('reserved', {'left': 0, 'top': 24, 'right': 0, 'bottom': 0});
+    expect(shell.workArea, const Rect.fromLTRB(0, 54, 1440, 800));
+    shell.setScreen(const Size(1440, 900), base); // the UI reports again on rebuild
+    expect(shell.workArea, const Rect.fromLTRB(0, 54, 1440, 800));
+    expect(calls('workArea'), hasLength(1));
+  });
+
+  test('attention marks a background app until it is focused', () async {
+    await fromCompositor('map', {'id': 1, 'appId': 'demo', 'title': 'a', 'width': 400, 'height': 300, 'pid': 0});
+    await fromCompositor('attention', {'id': 1});
+    expect(shell.attentionApps, isEmpty); // already focused
+    shell.focusDesktop();
+    await fromCompositor('attention', {'id': 1});
+    expect(shell.attentionApps, {'demo'});
+    await fromCompositor('activate', {'id': 1});
+    expect(shell.attentionApps, isEmpty);
+  });
+
+  test('the scale is that of the compositor, and set there', () async {
+    await Future<void>.delayed(Duration.zero);
+    expect(shell.scale, 1);
+    shell.setScale(1.5);
+    expect(calls('setScale').single.arguments, {'scale': 1.5});
+    expect(shell.scale, 1.5);
+  });
 }

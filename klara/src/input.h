@@ -2,12 +2,15 @@
 //
 // Pointer: a client gets the pointer only where Sora's frame is fully
 // transparent (a "hole" Sora left for the client's content), where Sora says
-// that it draws the client, or over a client popup. Everything else — Pane,
+// that it draws the client, over a client popup, or over a panel of another
+// program (layer-shell). Everything else — Pane,
 // Dock, menus, window chrome — goes to Flutter. A button press grabs the
 // pointer for whoever got it until all buttons are released. Flutter always
 // receives hover/motion so its hover state follows the pointer.
 //
-// Keyboard: Sora decides the focus ("focus" call). Shell shortcuts
+// Keyboard: Sora decides the focus ("focus" call), unless a panel or another
+// lock screen takes the keyboard. What goes to a client goes through the input
+// method first, if there is one. Shell shortcuts
 // (Ctrl+arrows, F3, F4, Super+Ctrl/Shift+Q, Ctrl+Shift+T/D) always go to Sora.
 // Modifier keys go to both, so neither side sees a modifier stuck down.
 //
@@ -17,7 +20,7 @@
 
 #include <linux/input-event-codes.h>
 
-#include <bitset>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -51,6 +54,14 @@ class Input {
 	// Gives a drag that began on a client to Sora, after telling it why.
 	void hand_over(Toplevel &t, std::string_view method, std::string_view args);
 	void set_cursor(const char *name); // lasting; "" = none
+	void load_cursor_theme();          // after a change of the scale
+	void update_focus();    // gives the keyboard to whoever should have it
+	void refresh_pointer(); // soon: something under a resting pointer changed
+	void add_keyboard(wlr_keyboard *wlr, bool is_virtual);
+
+	wlr_cursor *cursor() const { return cursor_; }
+	wlr_xcursor_manager *cursor_theme() const { return cursor_theme_; }
+	wlr_idle_inhibit_manager_v1 *idle_inhibit() const { return idle_inhibit_; }
 
 	// Layouts and repeat (per second, ms before the first) for all keyboards,
 	// now and later. `done` runs on the main thread; not ok and no change when
@@ -86,6 +97,9 @@ class Input {
 	void on_request_cursor(wlr_seat_pointer_request_set_cursor_event *e);
 	void on_request_selection(wlr_seat_request_set_selection_event *e);
 	void on_new_input(wlr_input_device *device);
+	void update_capabilities();
+	bool switch_vt(wlr_keyboard *kb, uint32_t key) const;
+	void look_under_pointer();
 
 	void on_key(Keyboard &k, const wlr_keyboard_key_event &e);
 	void hold_key(Keyboard *k, uint32_t key);
@@ -103,6 +117,7 @@ class Input {
 	// Who owns the pointer while a button is held.
 	Grab grab_ = Grab::None;
 	wlr_surface *grab_surface_ = nullptr;
+	Listener grab_destroy_;
 	double grab_x_ = 0, grab_y_ = 0; // origin of that surface
 	bool handed_over_ = false;       // the press went to a client, the rest to Sora
 	uint32_t buttons_down_ = 0;
@@ -118,7 +133,8 @@ class Input {
 	uint32_t group_ = 0;
 	bool syncing_ = false;
 	int rate_ = 25, delay_ = 500;
-	std::bitset<KEY_MAX + 1> key_to_flutter_;
+	enum class Target : uint8_t { Client, Flutter, InputMethod, Nobody };
+	std::array<Target, KEY_MAX + 1> key_target_ = {}; // of the last press
 
 	// Key held down for Sora. Clients repeat keys themselves; Flutter expects
 	// the platform to do it.
@@ -132,6 +148,7 @@ class Input {
 	int64_t idle_ms_ = 0, last_input_ms_ = 0;
 	bool idle_sent_ = false;
 	Timer idle_timer_;
+	Timer refresh_timer_;
 	wlr_idle_inhibit_manager_v1 *idle_inhibit_;
 
 	Listener motion_, motion_absolute_, button_, axis_, frame_, new_input_, request_cursor_, request_selection_;

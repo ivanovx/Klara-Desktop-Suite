@@ -77,6 +77,10 @@ class _SoraAppState extends State<SoraApp> {
     },
   );
   late final KlaraApplets _applets = KlaraApplets(
+    scale: switch (_shell) {
+      final WaylandShell s => DisplayScale(read: () => s.scale, write: s.setScale),
+      _ => null,
+    },
     keyboard: switch (_shell) {
       final WaylandShell s => KeyboardService(configure: s.configureKeyboard, select: s.selectKeyboardGroup),
       // In a window the host's layout types.

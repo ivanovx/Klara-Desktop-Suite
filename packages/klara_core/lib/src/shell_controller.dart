@@ -116,6 +116,10 @@ abstract class ShellController extends ChangeNotifier {
   /// Running apps in launch order.
   Map<String, AppRunState> get runningApps;
 
+  /// Apps that ask for attention without having been used just now; their
+  /// Dock icon bounces.
+  Set<String> get attentionApps => const {};
+
   /// Windows of all Spaces in stacking order: first is bottom, last is top.
   List<ShellWindow> get windows;
 

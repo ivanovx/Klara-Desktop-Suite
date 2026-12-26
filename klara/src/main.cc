@@ -1,11 +1,16 @@
 // klara — Wayland compositor whose whole UI is the Flutter app Sora.
 //
 //   klara --assets <sora/build/flutter_assets> --icu <icudtl.dat>
-//         [--size 1440x900] [--scale 1] [-s "startup command"]
+//         [--size 1440x900] [--scale 1.25] [-s "startup command"]
+//
+// KLARA_SCALE is the scale if none is given, KLARA_NO_XWAYLAND leaves X11
+// programs out.
 //
 // Nested inside another Wayland session (e.g. WSLg) it opens a window;
 // started from a TTY it takes over the display through DRM/KMS.
+#include <fcntl.h>
 #include <getopt.h>
+#include <unistd.h>
 
 #include <csignal>
 #include <cstdio>
@@ -13,9 +18,29 @@
 
 #include "server.h"
 
+// SIGTERM and SIGINT end the session cleanly. A pipe instead of signalfd: that
+// would leave the signals blocked in every program Sora starts.
+static int signal_pipe[2];
+
+static void end_on_signals(klara::Server &server) {
+	if (pipe2(signal_pipe, O_CLOEXEC | O_NONBLOCK) < 0) return;
+	wl_event_loop_add_fd(server.loop, signal_pipe[0], WL_EVENT_READABLE, [](int, uint32_t, void *display) {
+		wl_display_terminate(static_cast<wl_display *>(display));
+		return 0;
+	}, server.display);
+	struct sigaction action = {};
+	action.sa_handler = [](int) {
+		if (write(signal_pipe[1], "", 1) < 0) { /* already pending */ }
+	};
+	action.sa_flags = SA_RESTART;
+	sigaction(SIGTERM, &action, nullptr);
+	sigaction(SIGINT, &action, nullptr);
+}
+
 int main(int argc, char *argv[]) {
 	wlr_log_init(getenv("KLARA_DEBUG") ? WLR_DEBUG : WLR_INFO, nullptr);
 	klara::Options o;
+	if (const char *scale = getenv("KLARA_SCALE")) o.scale = atof(scale);
 	static const option options[] = {
 		{"assets", required_argument, nullptr, 'a'},
 		{"icu", required_argument, nullptr, 'i'},
@@ -48,6 +73,7 @@ int main(int argc, char *argv[]) {
 
 	klara::Server server(o);
 	if (!server.start()) return 1;
+	end_on_signals(server);
 	server.run();
 	return 0;
 }

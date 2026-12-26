@@ -39,6 +39,22 @@ class Listener {
 		connected_ = true;
 	}
 
+	// The same with a function that takes the event as `Event *`, or nothing.
+	template <typename Event = void, typename Fn>
+	void connect(wl_signal &signal, Fn fn) {
+		disconnect();
+		fn_ = std::make_shared<std::function<void(void *)>>([fn = std::move(fn)](void *data) mutable {
+			if constexpr (std::is_invocable_v<Fn &>) fn();
+			else fn(static_cast<Event *>(data));
+		});
+		node_.notify = [](wl_listener *node, void *data) {
+			const auto fn = reinterpret_cast<Listener *>(node)->fn_; // may end the listener
+			(*fn)(data);
+		};
+		wl_signal_add(&signal, &node_);
+		connected_ = true;
+	}
+
 	void disconnect() {
 		if (connected_) wl_list_remove(&node_.link);
 		connected_ = false;
@@ -56,6 +72,7 @@ class Listener {
 
 	wl_listener node_ = {};
 	void *object_ = nullptr;
+	std::shared_ptr<std::function<void(void *)>> fn_;
 	bool connected_ = false;
 };
 
